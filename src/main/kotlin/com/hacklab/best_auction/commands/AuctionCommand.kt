@@ -37,7 +37,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 }
                 
                 val buyoutPrice = args.getOrNull(2)?.let { ItemUtils.parseAmount(it) }
-                if (buyoutPrice != null && buyoutPrice <= price) {
+                if (args.size > 2 && (buyoutPrice == null || buyoutPrice <= price)) {
                     plugin.langManager.sendErrorMessage(sender, "auction.invalid_buyout")
                     return true
                 }
