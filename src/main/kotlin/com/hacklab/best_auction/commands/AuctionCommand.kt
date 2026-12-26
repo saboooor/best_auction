@@ -275,56 +275,8 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 }
             }
 
-            "pay", "send" -> {
-                if (sender !is Player) {
-                    sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
-                    return true
-                }
-
-                val economyProvider = plugin.getEconomyProvider()
-                if (economyProvider == null) {
-                    plugin.langManager.sendErrorMessage(sender, "general.no_economy")
-                    return true
-                }
-
-                if (args.size < 3) {
-                    plugin.langManager.sendErrorMessage(sender, "command.insufficient_args")
-                    return true
-                }
-
-                val targetName = args[1]
-                val amount = ItemUtils.parseAmount(args[2])
-
-                if (amount == null || amount <= 0) {
-                    plugin.langManager.sendErrorMessage(sender, "economy.pay_invalid_amount")
-                    return true
-                }
-
-                val target = plugin.server.getPlayer(targetName)
-                if (target == null) {
-                    plugin.langManager.sendErrorMessage(sender, "general.player_not_found")
-                    return true
-                }
-
-                if (target.uniqueId == sender.uniqueId) {
-                    plugin.langManager.sendErrorMessage(sender, "economy.pay_self")
-                    return true
-                }
-
-                if (!economyProvider.has(sender, amount.toDouble())) {
-                    plugin.langManager.sendErrorMessage(sender, "economy.pay_not_enough")
-                    return true
-                }
-
-                if (economyProvider.withdrawPlayer(sender, amount.toDouble()) &&
-                    economyProvider.depositPlayer(target, amount.toDouble())) {
-                    val formattedAmount = economyProvider.format(amount.toDouble())
-                    sender.sendMessage(plugin.langManager.getMessage(sender, "economy.pay_success", target.name, formattedAmount))
-                    target.sendMessage(plugin.langManager.getMessage(target, "economy.pay_received", sender.name, formattedAmount))
-                } else {
-                    plugin.langManager.sendErrorMessage(sender, "general.unknown_error")
-                }
-            }
+            "pay", "send" -> return EconomyCommand(plugin, EconomyCommand.CommandType.PAY)
+                .onCommand(sender, command, label, args.drop(1).toTypedArray())
 
             "eco", "economy" -> {
                 if (!sender.hasPermission("auction.admin")) {
@@ -383,7 +335,10 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
 
                 when (action) {
                     "give", "add" -> {
-                        internalEconomy.depositPlayer(target, amount.toDouble())
+                        if (!internalEconomy.depositPlayer(target, amount.toDouble())) {
+                            sender.sendMessage(plugin.langManager.getMessage("general.unknown_error"))
+                            return true
+                        }
                         val message = if (sender is Player) {
                             plugin.langManager.getMessage(sender, "economy.eco_give_success", displayName, formattedAmount)
                         } else {
@@ -392,7 +347,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                         sender.sendMessage(message)
                     }
                     "take", "remove" -> {
-                        if (!internalEconomy.has(target, amount.toDouble())) {
+                        if (!internalEconomy.withdrawPlayer(target, amount.toDouble())) {
                             if (sender is Player) {
                                 plugin.langManager.sendErrorMessage(sender, "economy.eco_take_not_enough")
                             } else {
@@ -400,7 +355,6 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                             }
                             return true
                         }
-                        internalEconomy.withdrawPlayer(target, amount.toDouble())
                         val message = if (sender is Player) {
                             plugin.langManager.getMessage(sender, "economy.eco_take_success", displayName, formattedAmount)
                         } else {

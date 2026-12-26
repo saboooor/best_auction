@@ -1,6 +1,7 @@
 package com.hacklab.best_auction.commands
 
 import com.hacklab.best_auction.Main
+import com.hacklab.best_auction.economy.transfer
 import com.hacklab.best_auction.utils.ItemUtils
 import org.bukkit.command.Command
 import org.bukkit.command.CommandExecutor
@@ -58,7 +59,6 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
     private fun handlePay(sender: Player, args: Array<out String>, economyProvider: com.hacklab.best_auction.economy.EconomyProvider) {
         if (args.size < 2) {
             plugin.langManager.sendErrorMessage(sender, "command.insufficient_args")
-            sender.sendMessage("§7Usage: /pay <player> <amount>")
             return
         }
 
@@ -70,7 +70,7 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
             return
         }
 
-        val target = plugin.server.getPlayer(targetName)
+        val target = plugin.server.getPlayerExact(targetName)
         if (target == null) {
             plugin.langManager.sendErrorMessage(sender, "general.player_not_found")
             return
@@ -86,8 +86,13 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
             return
         }
 
-        if (economyProvider.withdrawPlayer(sender, amount.toDouble()) &&
-            economyProvider.depositPlayer(target, amount.toDouble())) {
+        val paid = try {
+            economyProvider.transfer(sender, target, amount)
+        } catch (e: Exception) {
+            plugin.logger.severe("Check payment of $amount from ${sender.uniqueId} to ${target.uniqueId}: ${e.message}")
+            false
+        }
+        if (paid) {
             val formattedAmount = economyProvider.format(amount.toDouble())
             sender.sendMessage(plugin.langManager.getMessage(sender, "economy.pay_success", target.name, formattedAmount))
             target.sendMessage(plugin.langManager.getMessage(target, "economy.pay_received", sender.name, formattedAmount))
