@@ -5,6 +5,7 @@ import com.hacklab.best_auction.database.AuctionItems
 import com.hacklab.best_auction.database.Bids
 import com.hacklab.best_auction.economy.EconomyProvider
 import com.hacklab.best_auction.utils.LangManager
+import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Player
 import org.mockito.Mockito.*
 import java.util.UUID
@@ -73,6 +74,7 @@ class BidEscrowTest {
         val lang = mock(LangManager::class.java)
         `when`(plugin.logger).thenReturn(Logger.getAnonymousLogger())
         `when`(plugin.langManager).thenReturn(lang)
+        `when`(plugin.config).thenReturn(YamlConfiguration())
         val provider = mock(EconomyProvider::class.java)
         `when`(provider.has(player, 5.0)).thenReturn(true)
         `when`(provider.withdrawPlayer(player, 5.0)).thenThrow(IllegalStateException("Disconnected"))
