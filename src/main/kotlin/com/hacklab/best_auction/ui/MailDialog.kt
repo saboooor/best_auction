@@ -22,17 +22,18 @@ object MailDialog {
     private data class Button(val label: String, val action: () -> Unit)
 
     fun open(player: Player, plugin: Main, page: Int = 0) {
-        val mail = plugin.mailManager.getPlayerMail(player)
-        val lastPage = ((mail.size - 1).coerceAtLeast(0) / PAGE_SIZE)
-        val current = page.coerceIn(0, lastPage)
-        val buttons = mail.drop(current * PAGE_SIZE).take(PAGE_SIZE).map { item ->
+        val (mail, current, lastPage, unreadable) = plugin.mailManager.getMailPage(player, page, PAGE_SIZE)
+        val buttons = mail.map { item ->
             Button("${name(item)} ×${item.itemStack.amount}") { details(player, plugin, item, current) }
         }.toMutableList()
         if (current > 0) buttons += Button(message(player, plugin, "ui.previous_page")) { open(player, plugin, current - 1) }
         if (current < lastPage) buttons += Button(message(player, plugin, "ui.next_page")) { open(player, plugin, current + 1) }
         buttons += Button(message(player, plugin, "ui.back")) { AuctionUI.openMainUI(player, plugin) }
-        val body = if (mail.isEmpty()) message(player, plugin, "mail.no_mail")
-            else message(player, plugin, "ui.page_info", "${current + 1}", "${lastPage + 1}")
+        val body = when {
+            unreadable > 0 -> message(player, plugin, "mail.unreadable_count", unreadable)
+            mail.isEmpty() -> message(player, plugin, "mail.no_mail")
+            else -> message(player, plugin, "ui.page_info", "${current + 1}", "${lastPage + 1}")
+        }
         show(player, plugin, message(player, plugin, "ui.mailbox"), body, buttons)
     }
 

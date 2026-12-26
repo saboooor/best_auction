@@ -28,25 +28,24 @@ class MailManager(private val plugin: Main) {
 
     fun getPlayerMail(player: Player): List<MailItem> {
         return transaction {
-            MailBox.select { 
-                (MailBox.playerUuid eq player.uniqueId.toString()) and 
-                not(MailBox.isCollected) 
-            }.map { row ->
-                val item = ItemUtils.deserializeItemStack(row[MailBox.itemData])
-                if (item != null) {
-                    MailItem(
-                        id = row[MailBox.id].value,
-                        playerUuid = UUID.fromString(row[MailBox.playerUuid]),
-                        playerName = row[MailBox.playerName],
-                        itemStack = item,
-                        reason = row[MailBox.reason],
-                        createdAt = row[MailBox.createdAt]
-                    )
-                } else {
-                    null
-                }
-            }.filterNotNull()
+            unclaimedMail(player.uniqueId).orderBy(MailBox.id, SortOrder.ASC).mapNotNull(::decodeMail)
         }
+    }
+
+    internal fun getMailPage(player: Player, page: Int, size: Int): MailPage<MailItem> = transaction {
+        mailPage(player.uniqueId, page, size, ::decodeMail)
+    }
+
+    private fun decodeMail(row: ResultRow): MailItem? {
+        val item = ItemUtils.deserializeItemStack(row[MailBox.itemData]) ?: return null
+        return MailItem(
+            id = row[MailBox.id].value,
+            playerUuid = UUID.fromString(row[MailBox.playerUuid]),
+            playerName = row[MailBox.playerName],
+            itemStack = item,
+            reason = row[MailBox.reason],
+            createdAt = row[MailBox.createdAt]
+        )
     }
 
     fun collectMail(player: Player, mailId: Int): Boolean {
