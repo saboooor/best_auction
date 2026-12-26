@@ -268,46 +268,41 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     }
     
     fun cancelListing(player: Player, itemId: Int): Boolean {
-        return transaction {
-            val auctionItem = AuctionItems.select { 
+        return cancelOwnedListing(player, itemId) {
+            AuctionItems.select {
                 AuctionItems.id eq itemId and 
                 (AuctionItems.sellerUuid eq player.uniqueId.toString()) and
                 AuctionItems.isActive and
                 not(AuctionItems.isSold)
             }.singleOrNull()
-            
-            if (auctionItem == null) {
-                player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.not_your_auction")}")
-                return@transaction false
-            }
-            
-            val hasBids = !Bids.select { Bids.auctionItem eq itemId }.empty()
-            if (hasBids) {
-                player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.auction_has_bids")}")
-                return@transaction false
-            }
-            
-            AuctionItems.update({ AuctionItems.id eq itemId }) {
-                it[AuctionItems.isActive] = false
-            }
-            
-            val itemData = auctionItem[AuctionItems.itemData]
-            val item = ItemUtils.deserializeItemStack(itemData)
-            
-            if (item != null) {
-                plugin.mailManager.sendMail(
-                    UUID.fromString(auctionItem[AuctionItems.sellerUuid]),
-                    auctionItem[AuctionItems.sellerName],
-                    item,
-                    "Cancelled auction listing"
-                )
-            }
-            
-            player.sendMessage("§a${plugin.langManager.getMessage(player, "auction.auction_cancelled")}")
-            true
         }
     }
-    
+
+    private fun cancelOwnedListing(player: Player, itemId: Int, lookup: () -> ResultRow?): Boolean {
+        val result = try {
+            transaction {
+                returnListing(lookup(), player.uniqueId) { ItemUtils.deserializeItemStack(it) != null }
+            }
+        } catch (e: Exception) {
+            plugin.logger.warning("Failed to cancel auction $itemId: ${e.message}")
+            plugin.langManager.sendErrorMessage(player, "general.unknown_error")
+            return false
+        }
+        when (result) {
+            Cancellation.UNAVAILABLE -> plugin.langManager.sendErrorMessage(player, "auction.not_your_auction")
+            Cancellation.HAS_BIDS -> plugin.langManager.sendErrorMessage(player, "auction.auction_has_bids")
+            Cancellation.RETURNED -> {
+                plugin.langManager.sendSuccessMessage(player, "auction.auction_cancelled")
+                cloudEventManager.sendEvent(AuctionEventData.createAuctionCancelledEvent(
+                    plugin.config.getString("cloud.server_id", "default-server")!!,
+                    itemId, player.uniqueId.toString(), player.name, "cancelled_by_seller"
+                ))
+                return true
+            }
+        }
+        return false
+    }
+
     fun getActiveListings(category: AuctionCategory? = null, searchTerm: String? = null): List<AuctionItem> {
         return transaction {
             var query = AuctionItems.select { AuctionItems.isActive and not(AuctionItems.isSold) }
@@ -411,103 +406,17 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     }
     
     fun cancelAuction(player: Player, auctionId: Int): Boolean {
-        plugin.logger.info("cancelAuction called for player ${player.name}, auctionId: $auctionId")
-        return transaction {
-            try {
-                // Get auction item
-                val auctionRow = AuctionItems.select { 
+        return cancelOwnedListing(player, auctionId,
+            lookup = {
+                AuctionItems.select {
                     AuctionItems.id eq auctionId and 
                     (AuctionItems.isActive eq true) and 
                     (AuctionItems.isSold eq false)
                 }.singleOrNull()
-                
-                if (auctionRow == null) {
-                    plugin.logger.warning("Auction item not found or inactive for auctionId: $auctionId")
-                    return@transaction false
-                }
-                
-                val sellerUuid = auctionRow[AuctionItems.sellerUuid]
-                plugin.logger.info("Found auction for cancellation: sellerUuid=$sellerUuid, playerUuid=${player.uniqueId}")
-                
-                // Check if player is the seller
-                if (sellerUuid != player.uniqueId.toString()) {
-                    plugin.logger.warning("Player ${player.name} tried to cancel auction that's not theirs")
-                    player.sendMessage(plugin.langManager.getMessage(player, "auction.not_your_auction"))
-                    return@transaction false
-                }
-                
-                // Get item data
-                val itemData = auctionRow[AuctionItems.itemData]
-                val item = ItemUtils.deserializeItemStack(itemData) ?: return@transaction false
-                
-                // Get all bidders for this auction
-                val bidders = Bids.select { Bids.auctionItem eq auctionId }
-                    .orderBy(Bids.createdAt, SortOrder.DESC)
-                    .map { 
-                        Triple(
-                            UUID.fromString(it[Bids.bidderUuid]),
-                            it[Bids.bidderName],
-                            it[Bids.bidAmount]
-                        )
-                    }
-                
-                // Refund all bidders
-                bidders.forEach { (bidderUuid, bidderName, bidAmount) ->
-                    val offlinePlayer = plugin.server.getOfflinePlayer(bidderUuid)
-                    if (economy.hasAccount(offlinePlayer)) {
-                        economy.depositPlayer(offlinePlayer, bidAmount.toDouble())
-                    }
-                    
-                    // Send mail notification to bidder (no item, just notification)
-                    // Note: mailManager.sendMail expects an ItemStack, so we skip this for now
-                    
-                    // Send message if online
-                    val onlineBidder = plugin.server.getPlayer(bidderUuid)
-                    if (onlineBidder?.isOnline == true) {
-                        onlineBidder.sendMessage(
-                            plugin.langManager.getMessage(onlineBidder, "auction.auction_cancelled_notification")
-                        )
-                    }
-                }
-                
-                // Return item to seller via mailbox
-                plugin.mailManager.sendMail(
-                    player.uniqueId,
-                    player.name,
-                    item,
-                    plugin.langManager.getMessage(player, "mail.mail_cancelled")
-                )
-                
-                // Mark auction as inactive
-                AuctionItems.update({ AuctionItems.id eq auctionId }) {
-                    it[AuctionItems.isActive] = false
-                }
-                
-                // Delete all bids (if any)
-                // Note: We don't delete bids here as refunds are already processed above
-                
-                player.sendMessage(plugin.langManager.getMessage(player, "auction.auction_cancelled"))
-                plugin.logger.info("Successfully cancelled auction ID: $auctionId for player ${player.name}")
-                
-                // Send cloud event for auction cancellation
-                val eventData = AuctionEventData.createAuctionCancelledEvent(
-                    serverId = plugin.config.getString("cloud.server_id", "default-server")!!,
-                    auctionId = auctionId,
-                    sellerUuid = player.uniqueId.toString(),
-                    sellerName = player.name,
-                    reason = "cancelled_by_seller"
-                )
-                cloudEventManager.sendEvent(eventData)
-                
-                true
-            } catch (e: Exception) {
-                plugin.logger.warning("Failed to cancel auction: ${e.message}")
-                player.sendMessage(plugin.langManager.getMessage(player, "general.unknown_error"))
-                false
             }
-        }
+        )
     }
-    
+
     fun getPlayerBids(playerUuid: UUID): List<AuctionItem> {
         return transaction {
             // Get all active auctions where the player has placed bids
