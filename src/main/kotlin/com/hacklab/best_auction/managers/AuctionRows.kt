@@ -1,0 +1,45 @@
+package com.hacklab.best_auction.managers
+
+import com.hacklab.best_auction.data.AuctionItem
+import com.hacklab.best_auction.database.AuctionItems
+import com.hacklab.best_auction.database.Bids
+import com.hacklab.best_auction.utils.ItemUtils
+import org.bukkit.inventory.ItemStack
+import org.jetbrains.exposed.sql.*
+import java.util.UUID
+
+internal fun Transaction.playerBidRows(player: UUID): List<ResultRow> {
+    return (AuctionItems innerJoin Bids)
+        .slice(AuctionItems.columns + Bids.bidAmount)
+        .select {
+            (Bids.bidderUuid eq player.toString()) and AuctionItems.isActive and not(AuctionItems.isSold)
+        }
+        .orderBy(
+            AuctionItems.createdAt to SortOrder.DESC, AuctionItems.id to SortOrder.DESC,
+            Bids.createdAt to SortOrder.DESC, Bids.id to SortOrder.DESC
+        )
+        // Older databases can contain multiple rows from the same bidder.
+        .distinctBy { it[AuctionItems.id] }
+}
+
+internal fun ResultRow.toAuctionItem(
+    playerBid: Long? = null,
+    item: ItemStack? = ItemUtils.deserializeItemStack(this[AuctionItems.itemData])
+): AuctionItem? {
+    if (item == null) return null
+    return AuctionItem(
+        id = this[AuctionItems.id].value,
+        sellerUuid = UUID.fromString(this[AuctionItems.sellerUuid]),
+        sellerName = this[AuctionItems.sellerName],
+        itemStack = item,
+        startPrice = this[AuctionItems.startPrice],
+        buyoutPrice = this[AuctionItems.buyoutPrice],
+        currentPrice = this[AuctionItems.currentPrice],
+        category = this[AuctionItems.category],
+        listingFee = this[AuctionItems.listingFee],
+        createdAt = this[AuctionItems.createdAt],
+        expiresAt = this[AuctionItems.expiresAt],
+        quantity = this[AuctionItems.quantity],
+        playerBidAmount = playerBid
+    )
+}

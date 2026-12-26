@@ -5,7 +5,6 @@ import com.hacklab.best_auction.Main
 import com.hacklab.best_auction.data.AuctionCategory
 import com.hacklab.best_auction.data.AuctionEventData
 import com.hacklab.best_auction.data.AuctionItem
-import com.hacklab.best_auction.data.Bid
 import com.hacklab.best_auction.database.AuctionItems
 import com.hacklab.best_auction.database.Bids
 import com.hacklab.best_auction.economy.EconomyProvider
@@ -319,56 +318,20 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
 
             query.orderBy(AuctionItems.createdAt to SortOrder.DESC)
                 .mapNotNull { row ->
-                    val item = ItemUtils.deserializeItemStack(row[AuctionItems.itemData])
-                    if (item != null) {
-                        if (searchTerm == null || AuctionSearch.matches(item, searchTerm)) {
-                            AuctionItem(
-                                id = row[AuctionItems.id].value,
-                                sellerUuid = UUID.fromString(row[AuctionItems.sellerUuid]),
-                                sellerName = row[AuctionItems.sellerName],
-                                itemStack = item,
-                                startPrice = row[AuctionItems.startPrice],
-                                buyoutPrice = row[AuctionItems.buyoutPrice],
-                                currentPrice = row[AuctionItems.currentPrice],
-                                category = row[AuctionItems.category],
-                                listingFee = row[AuctionItems.listingFee],
-                                createdAt = row[AuctionItems.createdAt],
-                                expiresAt = row[AuctionItems.expiresAt],
-                                quantity = row[AuctionItems.quantity]
-                            )
-                        } else null
-                    } else null
+                    val item = ItemUtils.deserializeItemStack(row[AuctionItems.itemData]) ?: return@mapNotNull null
+                    if (searchTerm == null || AuctionSearch.matches(item, searchTerm)) row.toAuctionItem(item = item)
+                    else null
                 }
         }
     }
     
     fun getPlayerListings(playerUuid: UUID): List<AuctionItem> {
         return transaction {
-            AuctionItems.select { 
-                (AuctionItems.sellerUuid eq playerUuid.toString()) and 
-                AuctionItems.isActive and 
-                not(AuctionItems.isSold) 
-            }
-            .orderBy(AuctionItems.createdAt to SortOrder.DESC)
-            .mapNotNull { row ->
-                val item = ItemUtils.deserializeItemStack(row[AuctionItems.itemData])
-                if (item != null) {
-                    AuctionItem(
-                        id = row[AuctionItems.id].value,
-                        sellerUuid = UUID.fromString(row[AuctionItems.sellerUuid]),
-                        sellerName = row[AuctionItems.sellerName],
-                        itemStack = item,
-                        startPrice = row[AuctionItems.startPrice],
-                        buyoutPrice = row[AuctionItems.buyoutPrice],
-                        currentPrice = row[AuctionItems.currentPrice],
-                        category = row[AuctionItems.category],
-                        listingFee = row[AuctionItems.listingFee],
-                        createdAt = row[AuctionItems.createdAt],
-                        expiresAt = row[AuctionItems.expiresAt],
-                        quantity = row[AuctionItems.quantity]
-                    )
-                } else null
-            }
+            AuctionItems.select {
+                (AuctionItems.sellerUuid eq playerUuid.toString()) and
+                    AuctionItems.isActive and not(AuctionItems.isSold)
+            }.orderBy(AuctionItems.createdAt to SortOrder.DESC)
+                .mapNotNull { it.toAuctionItem() }
         }
     }
     
@@ -510,41 +473,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     
     fun getPlayerBids(playerUuid: UUID): List<AuctionItem> {
         return transaction {
-            // Get all active auctions where the player has placed bids
-            // Use a subquery to get only the latest bid per auction for this player
-            val latestBids = AuctionItems.select { 
-                AuctionItems.isActive and not(AuctionItems.isSold)
-            }.mapNotNull { auctionRow ->
-                // For each active auction, check if player has a bid
-                val latestBid = Bids.select { 
-                    (Bids.auctionItem eq auctionRow[AuctionItems.id].value) and 
-                    (Bids.bidderUuid eq playerUuid.toString())
-                }.orderBy(Bids.createdAt to SortOrder.DESC).firstOrNull()
-                
-                if (latestBid != null) {
-                    val item = ItemUtils.deserializeItemStack(auctionRow[AuctionItems.itemData])
-                    if (item != null) {
-                        AuctionItem(
-                            id = auctionRow[AuctionItems.id].value,
-                            sellerUuid = UUID.fromString(auctionRow[AuctionItems.sellerUuid]),
-                            sellerName = auctionRow[AuctionItems.sellerName],
-                            itemStack = item,
-                            startPrice = auctionRow[AuctionItems.startPrice],
-                            buyoutPrice = auctionRow[AuctionItems.buyoutPrice],
-                            currentPrice = auctionRow[AuctionItems.currentPrice],
-                            category = auctionRow[AuctionItems.category],
-                            listingFee = auctionRow[AuctionItems.listingFee],
-                            createdAt = auctionRow[AuctionItems.createdAt],
-                            expiresAt = auctionRow[AuctionItems.expiresAt],
-                            quantity = auctionRow[AuctionItems.quantity],
-                            playerBidAmount = latestBid[Bids.bidAmount] // Player's latest bid amount
-                        )
-                    } else null
-                } else null
-            }
-            
-            // Sort by creation date (most recent first)
-            latestBids.sortedByDescending { it.createdAt }
+            playerBidRows(playerUuid).mapNotNull { it.toAuctionItem(it[Bids.bidAmount]) }
         }
     }
     
@@ -641,35 +570,14 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                     not(AuctionItems.isSold)
                 }.singleOrNull()
                 
-                if (auctionRow != null) {
-                    val item = ItemUtils.deserializeItemStack(auctionRow[AuctionItems.itemData])
-                    if (item != null) {
-                        // Get player's bid amount if playerUuid is provided
-                        val playerBidAmount = if (playerUuid != null) {
-                            Bids.select { 
-                                (Bids.auctionItem eq auctionId) and 
-                                (Bids.bidderUuid eq playerUuid.toString())
-                            }.orderBy(Bids.createdAt to SortOrder.DESC)
-                                .firstOrNull()?.get(Bids.bidAmount)
-                        } else null
-                        
-                        AuctionItem(
-                            id = auctionRow[AuctionItems.id].value,
-                            sellerUuid = UUID.fromString(auctionRow[AuctionItems.sellerUuid]),
-                            sellerName = auctionRow[AuctionItems.sellerName],
-                            itemStack = item,
-                            startPrice = auctionRow[AuctionItems.startPrice],
-                            buyoutPrice = auctionRow[AuctionItems.buyoutPrice],
-                            currentPrice = auctionRow[AuctionItems.currentPrice],
-                            category = auctionRow[AuctionItems.category],
-                            listingFee = auctionRow[AuctionItems.listingFee],
-                            createdAt = auctionRow[AuctionItems.createdAt],
-                            expiresAt = auctionRow[AuctionItems.expiresAt],
-                            quantity = auctionRow[AuctionItems.quantity],
-                            playerBidAmount = playerBidAmount
-                        )
-                    } else null
-                } else null
+                if (auctionRow == null) return@transaction null
+                val bid = playerUuid?.let { uuid ->
+                    Bids.slice(Bids.bidAmount).select {
+                        (Bids.auctionItem eq auctionId) and (Bids.bidderUuid eq uuid.toString())
+                    }.orderBy(Bids.createdAt to SortOrder.DESC, Bids.id to SortOrder.DESC)
+                        .limit(1).singleOrNull()?.get(Bids.bidAmount)
+                }
+                auctionRow.toAuctionItem(bid)
             } catch (e: Exception) {
                 plugin.logger.warning("Failed to get auction info for ID $auctionId: ${e.message}")
                 null
