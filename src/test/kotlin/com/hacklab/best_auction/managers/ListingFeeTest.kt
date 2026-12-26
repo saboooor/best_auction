@@ -5,6 +5,7 @@ import com.hacklab.best_auction.commands.AuctionCommand
 import com.hacklab.best_auction.economy.EconomyProvider
 import com.hacklab.best_auction.utils.ItemUtils
 import com.hacklab.best_auction.utils.LangManager
+import com.hacklab.best_auction.utils.formatQuote
 import org.bukkit.command.Command
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Player
@@ -68,6 +69,19 @@ class ListingFeeTest {
         AuctionCommand(plugin).onCommand(player, mock(Command::class.java), "ah", arrayOf("fee", "100000"))
         verify(messages).sendInfoMessage(player, "auction.fee_preview", "£1001")
         verifyNoInteractions(economy)
+    }
+
+    @Test
+    fun quotesSurviveAProviderFailureAndRespectManualNames() {
+        val plugin = mock(Main::class.java)
+        val economy = mock(EconomyProvider::class.java)
+        `when`(plugin.config).thenReturn(config)
+        `when`(plugin.getEconomyProvider()).thenReturn(economy)
+        `when`(economy.format(1001.0)).thenThrow(IllegalStateException("offline"))
+        assertEquals("1001", plugin.formatQuote(1001))
+        config.set("currency.use_vault_format", false)
+        `when`(economy.currencyNamePlural()).thenReturn("tokens")
+        assertEquals("1001 tokens", plugin.formatQuote(1001))
     }
 
     @Test

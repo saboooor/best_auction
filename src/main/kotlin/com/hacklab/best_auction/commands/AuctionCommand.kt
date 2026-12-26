@@ -4,6 +4,7 @@ import com.hacklab.best_auction.Main
 import com.hacklab.best_auction.data.AuctionCategory
 import com.hacklab.best_auction.ui.AuctionUI
 import com.hacklab.best_auction.utils.ItemUtils
+import com.hacklab.best_auction.utils.formatQuote
 import org.bukkit.Material
 import org.bukkit.command.Command
 import org.bukkit.command.CommandExecutor
@@ -56,24 +57,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                     return true
                 }
                 val fee = plugin.auctionManager.quoteFee(sender, price) ?: return true
-                val amount = try {
-                    val economy = plugin.getEconomyProvider()
-                    val config = plugin.config
-                    if (config.getBoolean("currency.use_vault_format", true)) {
-                        economy?.format(fee.toDouble())?.takeIf { it.isNotBlank() }
-                    } else {
-                        // Keep the quote exact even when a compact price would round the fee.
-                        val symbol = config.getString("currency.currency_symbol").orEmpty()
-                        if (symbol.isNotBlank()) "$symbol$fee" else {
-                            val currency = economy?.currencyNamePlural()?.takeIf { it.isNotBlank() }
-                                ?: config.getString("currency.fallback_currency", "gil")
-                            "$fee $currency"
-                        }
-                    }
-                } catch (_: Exception) {
-                    null
-                } ?: fee.toString()
-                plugin.langManager.sendInfoMessage(sender, "auction.fee_preview", amount)
+                plugin.langManager.sendInfoMessage(sender, "auction.fee_preview", plugin.formatQuote(fee))
             }
 
             "gui", "open", null -> {
