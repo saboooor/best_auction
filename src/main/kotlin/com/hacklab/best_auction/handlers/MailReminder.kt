@@ -8,6 +8,7 @@ import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerJoinEvent
+import org.bukkit.plugin.IllegalPluginAccessException
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.select
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -37,12 +38,18 @@ internal class MailReminder(private val plugin: Main) : Listener {
                 return@count
             }
             if (count == 0L || !plugin.isEnabled) return@count
-            scheduler.runTask(plugin, Runnable remind@{
+            val reminder = Runnable remind@{
                 if (!player.isOnline || !command.testPermissionSilent(player)) return@remind
                 val message = plugin.langManager.getMessage(player, "mail.join_reminder", count.toString())
                 player.sendMessage(Component.text(message, NamedTextColor.YELLOW)
                     .clickEvent(ClickEvent.runCommand("/ah mail")))
-            })
+            }
+            try {
+                scheduler.runTask(plugin, reminder)
+            } catch (e: IllegalPluginAccessException) {
+                // Shutdown can race the enabled check after the mail query.
+                if (plugin.isEnabled) throw e
+            }
         }, 20L)
     }
 }

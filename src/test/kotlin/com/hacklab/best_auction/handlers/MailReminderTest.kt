@@ -10,6 +10,7 @@ import org.bukkit.Server
 import org.bukkit.command.PluginCommand
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Player
+import org.bukkit.plugin.IllegalPluginAccessException
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.scheduler.BukkitScheduler
 import org.jetbrains.exposed.sql.*
@@ -97,6 +98,16 @@ class MailReminderTest {
         `when`(command.testPermissionSilent(player)).thenReturn(false)
         listener.onJoin(event)
         verifyNoInteractions(scheduler)
+    }
+
+    @Test
+    fun shutdownBetweenTheEnabledCheckAndSchedulingDropsTheReminder() {
+        mail()
+        `when`(plugin.isEnabled).thenReturn(true, false)
+        doThrow(IllegalPluginAccessException("Plugin disabled")).`when`(scheduler)
+            .runTask(eq(plugin), any(Runnable::class.java))
+        listener.onJoin(event)
+        verifyNoInteractions(lang)
     }
 
     @Test
