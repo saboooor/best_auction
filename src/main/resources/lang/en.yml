@@ -65,6 +65,7 @@ auction:
 
 # Mail System
 mail:
+  join_reminder: "You have mail waiting ({0}). Click here or use /ah mail to collect it."
   collect_button: "Collect Item"
   no_mail: "You have no mail!"
   mail_sent: "Mail sent to {0}!"

@@ -9,6 +9,7 @@ import com.hacklab.best_auction.economy.VaultEconomy
 import com.hacklab.best_auction.economy.VaultEconomyHook
 import org.bukkit.plugin.ServicePriority
 import com.hacklab.best_auction.handlers.BidHandler
+import com.hacklab.best_auction.handlers.MailReminder
 import com.hacklab.best_auction.handlers.SearchHandler
 import com.hacklab.best_auction.managers.AuctionManager
 import com.hacklab.best_auction.managers.CloudEventManager
@@ -70,6 +71,7 @@ class Main : JavaPlugin() {
         server.pluginManager.registerEvents(AuctionUI(), this)
         server.pluginManager.registerEvents(bidHandler, this)
         server.pluginManager.registerEvents(searchHandler, this)
+        server.pluginManager.registerEvents(MailReminder(this), this)
 
         ExpirationTask(this).runTaskTimer(this, 20L * 60L * 5L, 20L * 60L * 5L)
 

@@ -148,6 +148,10 @@ debug:
 
 All of these are sent to your mailbox.
 
+When you join with unclaimed mail, a chat reminder shows the number of
+pending deliveries. Click it or run `/ah mail` to open your mailbox. Set
+`mail.notify_on_join` to `false` in `config.yml` to disable reminders.
+
 ---
 
 ## 🔧 Administrator Settings
