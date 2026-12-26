@@ -40,6 +40,7 @@ language: "en"  # English
 # Auction settings
 auction:
   default_duration: 228  # Auction duration (hours)
+  listing_fee_mode: "percentage"
   listing_fee_rate: 0.05 # Listing fee rate (5%)
   min_listing_fee: 10    # Minimum fee
   max_listing_fee: 1000  # Maximum fee
@@ -156,10 +157,21 @@ All of these are sent to your mailbox.
 
 ```yaml
 auction:
+  listing_fee_mode: "percentage"
   listing_fee_rate: 0.05  # 5% fee
   min_listing_fee: 10     # Minimum of 10 gil
   max_listing_fee: 1000   # Maximum of 1,000 gil
 ```
+
+The default mode is `legacy`, which keeps the original stack-based calculation.
+Choose `percentage` to apply the rate to the starting price, round down to a
+whole unit, then apply the minimum and maximum. For example, a 5% rate with a
+minimum of 10 charges 10 on a price of 100 and 50 on a price of 1,000.
+Rates must be between 0 and 1 with at most 18 decimal places. Limits must
+be whole amounts between 0 and 9,007,199,254,740,991, with the minimum no
+higher than the maximum. Invalid rules stop new listings.
+
+Hold an item and run `/ah fee <price>` to check the charge without listing it.
 
 ### 2. Changing Auction Duration
 

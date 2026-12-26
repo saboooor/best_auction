@@ -45,6 +45,25 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 plugin.auctionManager.listItem(sender, price, buyoutPrice)
             }
             
+            "fee" -> {
+                if (sender !is Player) {
+                    sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
+                    return true
+                }
+                val price = args.getOrNull(1)?.let(ItemUtils::parseAmount)
+                if (price == null || price <= 0) {
+                    plugin.langManager.sendErrorMessage(sender, "auction.invalid_price")
+                    return true
+                }
+                val fee = plugin.auctionManager.quoteFee(sender, price) ?: return true
+                val amount = try {
+                    plugin.getEconomyProvider()?.format(fee.toDouble())?.takeIf { it.isNotBlank() }
+                } catch (_: Exception) {
+                    null
+                } ?: fee.toString()
+                plugin.langManager.sendInfoMessage(sender, "auction.fee_preview", amount)
+            }
+
             "gui", "open", null -> {
                 if (sender !is Player) {
                     sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
@@ -449,7 +468,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
 
     override fun onTabComplete(sender: CommandSender, command: Command, alias: String, args: Array<out String>): List<String>? {
         if (args.size == 1) {
-            val commands = mutableListOf("sell", "bid", "cancel", "search", "mail", "confirm", "help", "balance", "pay")
+            val commands = mutableListOf("sell", "fee", "bid", "cancel", "search", "mail", "confirm", "help", "balance", "pay")
             if (sender.hasPermission("auction.admin")) {
                 commands.add("cloud")
                 commands.add("eco")
@@ -505,6 +524,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
         plugin.langManager.sendInfoMessage(player, "command.help_header")
         player.sendMessage("§e/$label §7${plugin.langManager.getMessage(player, "command.help_gui")}")
         player.sendMessage("§e/$label sell <price> [buyout] §7${plugin.langManager.getMessage(player, "command.help_sell")}")
+        player.sendMessage("§e/$label fee <price> §7${plugin.langManager.getMessage(player, "command.help_fee")}")
         player.sendMessage("§e/$label bid <id> <amount> §7${plugin.langManager.getMessage(player, "command.help_bid")}")
         player.sendMessage("§e/$label cancel <id> §7${plugin.langManager.getMessage(player, "command.help_cancel")}")
         player.sendMessage("§e/$label search <name> §7${plugin.langManager.getMessage(player, "command.help_search")}")

@@ -18,6 +18,9 @@ auction:
   # Default auction duration in hours (current: 9 days 12 hours = 228 hours)
   default_duration: 228
   
+  # legacy keeps the original stack discounts. percentage uses the rate and limits below.
+  listing_fee_mode: "legacy"
+
   # Listing fee percentage (0.05 = 5%)
   listing_fee_rate: 0.05
   
