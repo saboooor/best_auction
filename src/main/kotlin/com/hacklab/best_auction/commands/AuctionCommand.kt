@@ -2,6 +2,7 @@ package com.hacklab.best_auction.commands
 
 import com.hacklab.best_auction.Main
 import com.hacklab.best_auction.data.AuctionCategory
+import com.hacklab.best_auction.managers.CloudToken
 import com.hacklab.best_auction.ui.AuctionUI
 import com.hacklab.best_auction.utils.ItemUtils
 import org.bukkit.Material
@@ -203,7 +204,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                             return true
                         }
                         val token = args[2]
-                        plugin.config.set("cloud.api-token", token)
+                        CloudToken.save(plugin.config, token)
                         plugin.saveConfig()
                         sender.sendMessage(plugin.langManager.getMessage("cloud.token_set_validating"))
                         plugin.cloudEventManager.updateToken(token)
