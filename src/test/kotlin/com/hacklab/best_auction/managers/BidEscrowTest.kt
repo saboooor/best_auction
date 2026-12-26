@@ -72,4 +72,50 @@ class BidEscrowTest {
         assertEquals(25L, cancel("a"))
         assertEquals(20L, price())
     }
+
+    @Test
+    fun lateRollbackCompensatesOnlyTheConfirmedIncrease() {
+        val restored = mutableListOf<Long>()
+        var sent = false
+        transaction(db) { replaceBid(itemId, "a", "A", 25, { restored.add(it) }) { true } }
+        assertFailsWith<IllegalStateException> {
+            transaction(db) {
+                replaceBid(itemId, "a", "A", 40, { restored.add(it) }) { true }
+                onBidOutcome(onCommit = { sent = true })
+                error("later write failed")
+            }
+        }
+        transaction(db) { replaceBid(itemId, "a", "A", 50, { restored.add(it) }) { false } }
+        assertEquals(listOf(15L), restored)
+        assertFalse(sent)
+        assertEquals(25L, price())
+    }
+
+    @Test
+    fun lateRollbackReversesAConfirmedRefundOnce() {
+        val reversed = mutableListOf<Long>()
+        transaction(db) { replaceBid(itemId, "a", "A", 25) { true } }
+        transaction(db) {
+            refundBid(AuctionItems.selectAll().single(), "a", { reversed.add(it) }) { true }
+            rollback()
+            rollback()
+        }
+        assertEquals(listOf(25L), reversed)
+        assertEquals(25L, price())
+        transaction(db) { assertEquals(25L, Bids.selectAll().single()[Bids.bidAmount]) }
+    }
+
+    @Test
+    fun successRunsOnlyOnceAndCannotBeReversedByALaterRollback() {
+        var sent = 0
+        transaction(db) {
+            replaceBid(itemId, "a", "A", 25, { fail("Already committed") }) { true }
+            onBidOutcome(onCommit = { sent++ })
+            assertEquals(0, sent)
+            commit()
+            rollback()
+        }
+        assertEquals(1, sent)
+        assertEquals(25L, price())
+    }
 }

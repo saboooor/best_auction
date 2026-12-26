@@ -8,7 +8,8 @@ import java.time.LocalDateTime
 
 /** The old bid has already been withdrawn. Only the increase needs funding. */
 internal fun Transaction.replaceBid(
-    id: Int, bidder: String, name: String, amount: Long, withdraw: (Long) -> Boolean
+    id: Int, bidder: String, name: String, amount: Long,
+    restore: ((Long) -> Unit)? = null, withdraw: (Long) -> Boolean
 ): Boolean {
     repetitionAttempts = 1 // An external withdrawal cannot safely be replayed.
     val previous = Bids.select { (Bids.auctionItem eq id) and (Bids.bidderUuid eq bidder) }
@@ -26,13 +27,17 @@ internal fun Transaction.replaceBid(
     }
     AuctionItems.update({ AuctionItems.id eq id }) { it[currentPrice] = amount }
 
-    if (withdraw(amount - previous)) return true
-    rollback()
-    return false
+    val difference = amount - previous
+    if (!withdraw(difference)) {
+        rollback()
+        return false
+    }
+    if (restore != null) onBidOutcome(onRollback = { restore(difference) })
+    return true
 }
 
 internal fun Transaction.refundBid(
-    auction: ResultRow, bidder: String, refund: (Long) -> Boolean
+    auction: ResultRow, bidder: String, restore: ((Long) -> Unit)? = null, refund: (Long) -> Boolean
 ): Long? {
     repetitionAttempts = 1
     val id = auction[AuctionItems.id].value
@@ -47,5 +52,6 @@ internal fun Transaction.refundBid(
         AuctionItems.update({ AuctionItems.id eq id }) { it[currentPrice] = next }
     }
     check(refund(amount)) { "Economy rejected bid refund for auction $id" }
+    if (restore != null) onBidOutcome(onRollback = { restore(amount) })
     return amount
 }

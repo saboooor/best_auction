@@ -203,7 +203,9 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 player.sendMessage("§a${plugin.langManager.getMessage(player, "auction.buyout_success")}")
             } else {
                 var error = "auction.withdraw_failed"
-                val funded = replaceBid(itemId, player.uniqueId.toString(), player.name, bidAmount) { difference ->
+                val funded = replaceBid(itemId, player.uniqueId.toString(), player.name, bidAmount,
+                    restore = { restoreBidBalance(player, itemId, it) }
+                ) { difference ->
                     if (economy.has(player, difference.toDouble())) {
                         economy.withdrawPlayer(player, difference.toDouble())
                     } else {
@@ -216,7 +218,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                     return@transaction false
                 }
 
-                player.sendMessage("§a${plugin.langManager.getMessage(player, "auction.bid_placed", "${ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin)}")}")
+                val formattedBid = ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin)
                 
                 // Send cloud event for bid
                 val eventData = AuctionEventData.createBidPlacedEvent(
@@ -227,7 +229,14 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                     bidAmount = bidAmount,
                     previousPrice = currentPrice
                 )
-                cloudEventManager.sendEvent(eventData)
+                onBidOutcome {
+                    try {
+                        plugin.langManager.sendSuccessMessage(player, "auction.bid_placed", formattedBid)
+                        cloudEventManager.sendEvent(eventData)
+                    } catch (e: Exception) {
+                        plugin.logger.warning("Bid $itemId committed but notification failed: ${e.message}")
+                    }
+                }
             }
             
             true
@@ -530,7 +539,9 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                     return@transaction null
                 }
                 
-                val amount = refundBid(auctionItem, player.uniqueId.toString()) {
+                val amount = refundBid(auctionItem, player.uniqueId.toString(),
+                    restore = { restoreBidBalance(player, auctionId, -it) }
+                ) {
                     economy.depositPlayer(player, it.toDouble())
                 }
                 if (amount == null) plugin.langManager.sendErrorMessage(player, "auction.no_bid_found")
@@ -552,6 +563,20 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
             refundAmount = bidAmount
         ))
         return true
+    }
+
+    private fun restoreBidBalance(player: Player, id: Int, delta: Long) {
+        // Internal balances are already part of the rolled-back SQLite transaction.
+        if (economy is com.hacklab.best_auction.economy.InternalEconomy) return
+        val restored = try {
+            if (delta > 0) economy.depositPlayer(player, delta.toDouble())
+            else economy.withdrawPlayer(player, -delta.toDouble())
+        } catch (_: Exception) {
+            false
+        }
+        if (!restored) plugin.logger.severe(
+            "Check balance adjustment of $delta for ${player.uniqueId} after auction $id rolled back"
+        )
     }
 
     fun getAuctionInfo(auctionId: Int, playerUuid: UUID? = null): AuctionItem? {
