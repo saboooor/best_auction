@@ -497,7 +497,8 @@ class CloudEventManager(private val plugin: Main) {
     private fun getLastSyncStatus(): SyncStatusRecord? {
         return transaction {
             CloudSyncStatus.select { CloudSyncStatus.serverId eq this@CloudEventManager.serverId }
-                .orderBy(CloudSyncStatus.createdAt to SortOrder.DESC)
+                .orderBy(CloudSyncStatus.createdAt to SortOrder.DESC, CloudSyncStatus.id to SortOrder.DESC)
+                .limit(1)
                 .firstOrNull()?.let { row ->
                     SyncStatusRecord(
                         serverId = row[CloudSyncStatus.serverId],
