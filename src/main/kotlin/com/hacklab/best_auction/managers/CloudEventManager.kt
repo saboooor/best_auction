@@ -49,15 +49,11 @@ class CloudEventManager(private val plugin: Main) {
     private val serverId: String
         get() = plugin.config.getString("cloud.server_id", "default-server")!!
     
-    private val timeout: Long
-        get() = plugin.config.getLong("cloud.timeout", 5000)
-    
-    private val retryAttempts: Int
-        get() = plugin.config.getInt("cloud.retry_attempts", 3)
-    
-    private val retryDelay: Long
-        get() = plugin.config.getLong("cloud.retry_delay", 1000)
-    
+    private val settings = CloudSettings(plugin.config, plugin.logger::warning)
+    private val timeout = settings.timeout
+    private val retryAttempts = settings.retries
+    private val retryDelay = settings.retryDelay
+
     init {
         plugin.logger.info("[CloudEvent] Initializing Cloud Event Manager")
         plugin.logger.info("[CloudEvent] Cloud enabled: $isEnabled")
@@ -294,7 +290,7 @@ class CloudEventManager(private val plugin: Main) {
         object : BukkitRunnable() {
             override fun run() {
                 val now = System.currentTimeMillis()
-                val intervalMs = intervalMinutes * 60 * 1000L
+                val intervalMs = TimeUnit.MINUTES.toMillis(intervalMinutes.toLong())
                 
                 if (now - lastTokenValidation > intervalMs) {
                     validateToken()
@@ -381,8 +377,8 @@ class CloudEventManager(private val plugin: Main) {
     private fun performBatchSync(syncType: String): SyncResult {
         return try {
             val auctions = getAllActiveAuctions()
-            val batchSize = plugin.config.getInt("cloud.sync.batch_size", 50)
-            val batchDelay = plugin.config.getLong("cloud.sync.batch_delay", 1000)
+            val batchSize = settings.batchSize
+            val batchDelay = settings.batchDelay
             
             var totalSyncedAuctions = 0
             var totalSyncedBids = 0
