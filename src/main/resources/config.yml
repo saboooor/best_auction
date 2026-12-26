@@ -39,6 +39,9 @@ auction:
   # Maximum number of items a player can list simultaneously
   max_player_listings: 7
 
+  # Tell the previous highest bidder when someone places a higher bid
+  notify_on_outbid: true
+
 # Economy Settings
 economy:
   # Economy provider type: "auto", "internal", "vault"

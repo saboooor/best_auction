@@ -33,6 +33,7 @@ auction:
   cannot_bid_own: "You cannot bid on your own auction!"
   bid_too_low: "Your bid must be higher than the current price!"
   bid_placed: "Bid placed successfully! Amount: {0}"
+  outbid_live: "You were outbid on auction #{0}. The new bid is {1}. Open My Bids to raise or cancel yours."
   outbid: "You have been outbid on {0}!"
   auction_won: "Congratulations! You won the auction for {0}!"
   not_your_auction: "This is not your auction!"

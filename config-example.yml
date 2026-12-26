@@ -27,6 +27,9 @@ auction:
   # Maximum simultaneous listings per player
   max_player_listings: 7
 
+  # Tell the previous highest bidder when someone places a higher bid
+  notify_on_outbid: true
+
 # Currency settings
 currency:
   # Currency formatting through Vault (recommended)
