@@ -423,7 +423,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                     commands.add("testdata")
                 }
             }
-            return commands.filter { it.startsWith(args[0], ignoreCase = true) }
+            return commands.filter { it.startsWith(args[0].lowercase()) }
         }
 
         val subcommand = args[0].lowercase()
