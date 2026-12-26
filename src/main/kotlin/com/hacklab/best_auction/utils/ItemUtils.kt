@@ -23,13 +23,14 @@ object ItemUtils {
         }
     }
     
+    private val restoredItems = ItemCache { data ->
+        val bytes = Base64.getDecoder().decode(data)
+        BukkitObjectInputStream(ByteArrayInputStream(bytes)).use { it.readObject() as? ItemStack }
+    }
+
     fun deserializeItemStack(data: String): ItemStack? {
         return try {
-            val inputStream = ByteArrayInputStream(Base64.getDecoder().decode(data))
-            val dataInput = BukkitObjectInputStream(inputStream)
-            val item = dataInput.readObject() as ItemStack
-            dataInput.close()
-            item
+            restoredItems.restore(data)
         } catch (e: Exception) {
             null
         }
