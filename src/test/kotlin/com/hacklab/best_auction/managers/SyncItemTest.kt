@@ -3,6 +3,7 @@ package com.hacklab.best_auction.managers
 import com.hacklab.best_auction.database.AuctionItems
 import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.meta.Damageable
 import org.bukkit.inventory.meta.ItemMeta
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.transactions.TransactionManager
@@ -62,6 +63,20 @@ class SyncItemTest {
         val result = syncItem(row, emptyList()) { item }
         assertEquals("Special", result.itemName)
         assertEquals(42, result.itemCustomModelData)
+    }
+
+    @Test
+    fun onlyReadDamageWhenPresentIncludingAnExplicitZero() {
+        val item = mock(ItemStack::class.java)
+        val meta = mock(Damageable::class.java)
+        `when`(item.type).thenReturn(Material.DIAMOND_SWORD)
+        `when`(item.itemMeta).thenReturn(meta)
+        `when`(meta.hasDamageValue()).thenReturn(false, true, true)
+        `when`(meta.damage).thenReturn(0, 42)
+        assertNull(syncItem(row, emptyList()) { item }.itemDurability)
+        verify(meta, never()).damage
+        assertEquals(0, syncItem(row, emptyList()) { item }.itemDurability)
+        assertEquals(42, syncItem(row, emptyList()) { item }.itemDurability)
     }
 
     @Test

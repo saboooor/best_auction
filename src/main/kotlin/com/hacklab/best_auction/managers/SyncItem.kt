@@ -33,7 +33,7 @@ internal fun syncItem(row: ResultRow, bids: List<BidSyncData>, restore: (String)
         itemLore = meta?.lore,
         itemEnchantments = meta?.enchants?.mapKeys { it.key.key.toString() },
         itemData = data,
-        itemDurability = (meta as? Damageable)?.damage,
+        itemDurability = (meta as? Damageable)?.takeIf { it.hasDamageValue() }?.damage,
         itemCustomModelData = meta?.takeIf { it.hasCustomModelData() }?.customModelData
     )
 }
