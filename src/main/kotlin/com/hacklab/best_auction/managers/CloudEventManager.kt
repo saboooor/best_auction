@@ -3,7 +3,6 @@ package com.hacklab.best_auction.managers
 import com.hacklab.best_auction.Main
 import com.hacklab.best_auction.data.*
 import com.hacklab.best_auction.database.AuctionItems
-import com.hacklab.best_auction.database.Bids
 import com.hacklab.best_auction.database.CloudSyncStatus
 import com.hacklab.best_auction.utils.ItemUtils
 import org.bukkit.scheduler.BukkitRunnable
@@ -439,6 +438,7 @@ class CloudEventManager(private val plugin: Main) {
     
     private fun getAllActiveAuctions(): List<AuctionSyncData> {
         return transaction {
+            val bidsByAuction = activeSyncBids(plugin.config.getBoolean("cloud.sync.include_bids", true))
             AuctionItems.select { AuctionItems.isActive eq true }
                 .orderBy(AuctionItems.createdAt)
                 .mapNotNull { auctionRow ->
@@ -447,18 +447,7 @@ class CloudEventManager(private val plugin: Main) {
                         val item = ItemUtils.deserializeItemStack(auctionRow[AuctionItems.itemData])
                         
                         // Get bids for this auction if enabled
-                        val bids = if (plugin.config.getBoolean("cloud.sync.include_bids", true)) {
-                            Bids.select { Bids.auctionItem eq auctionId }
-                                .orderBy(Bids.createdAt)
-                                .map { bidRow ->
-                                    BidSyncData(
-                                        bidderUuid = bidRow[Bids.bidderUuid],
-                                        bidderName = bidRow[Bids.bidderName],
-                                        bidAmount = bidRow[Bids.bidAmount],
-                                        createdAt = bidRow[Bids.createdAt].format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-                                    )
-                                }
-                        } else {
+                        val bids = bidsByAuction.getOrElse(auctionId) {
                             emptyList()
                         }
                         
