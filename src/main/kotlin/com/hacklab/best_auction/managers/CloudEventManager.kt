@@ -442,24 +442,32 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     private fun getAllActiveAuctions(): List<Pair<ResultRow, List<BidSyncData>>> {
-        val includeBids = plugin.config.getBoolean("cloud.sync.include_bids", true)
         return transaction {
-            AuctionItems.select { AuctionItems.isActive and not(AuctionItems.isSold) }
-                .orderBy(AuctionItems.createdAt, SortOrder.ASC)
-                .map { row ->
-                    val bids = if (includeBids) {
-                        Bids.select { Bids.auctionItem eq row[AuctionItems.id] }
-                            .orderBy(Bids.createdAt)
-                            .map { bid ->
-                                BidSyncData(
-                                    bidderUuid = bid[Bids.bidderUuid],
-                                    bidderName = bid[Bids.bidderName],
-                                    bidAmount = bid[Bids.bidAmount],
-                                    createdAt = bid[Bids.createdAt].format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-                                )
-                            }
-                    } else emptyList()
-                    row to bids
+            AuctionItems.select { AuctionItems.isActive eq true }
+                .andWhere { not(AuctionItems.isSold) }
+                .orderBy(AuctionItems.createdAt)
+                .map { auctionRow ->
+                    val auctionId = auctionRow[AuctionItems.id].value
+                    try {
+                        // Get bids for this auction if enabled
+                        val bids = if (plugin.config.getBoolean("cloud.sync.include_bids", true)) {
+                            Bids.select { Bids.auctionItem eq auctionId }
+                                .orderBy(Bids.createdAt)
+                                .map { bidRow ->
+                                    BidSyncData(
+                                        bidderUuid = bidRow[Bids.bidderUuid],
+                                        bidderName = bidRow[Bids.bidderName],
+                                        bidAmount = bidRow[Bids.bidAmount],
+                                        createdAt = bidRow[Bids.createdAt].format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                                    )
+                                }
+                        } else {
+                            emptyList()
+                        }
+                        auctionRow to bids
+                    } catch (e: Exception) {
+                        throw IllegalStateException("Cannot read bids for auction $auctionId", e)
+                    }
                 }
         }
     }
