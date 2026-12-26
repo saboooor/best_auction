@@ -35,7 +35,8 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         // Check player listing limit
         val maxListings = plugin.config.getInt("auction.max_player_listings", 7)
         val currentListings = activeListingCount(player.uniqueId)
-        if (currentListings >= maxListings) {
+        // The count includes nonempty but unreadable items. Check visible listings only at the cap.
+        if (currentListings >= maxListings && getPlayerListings(player.uniqueId).size >= maxListings) {
             player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.max_listings_reached", "$maxListings")}") 
             return false
         }
