@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/0x48lab/best_auction)](https://github.com/0x48lab/best_auction/releases)
 [![Modrinth](https://img.shields.io/modrinth/dt/best-auction?logo=modrinth&label=downloads)](https://modrinth.com/plugin/best-auction)
 [![License](https://img.shields.io/github/license/0x48lab/best_auction)](LICENSE)
-[![Java](https://img.shields.io/badge/Java-17+-orange.svg)](https://adoptium.net/)
+[![Java](https://img.shields.io/badge/Java-21+-orange.svg)](https://adoptium.net/)
 
 A fully featured auction house plugin for Minecraft Paper/Spigot servers. It provides a comprehensive marketplace where players can list, bid on, and purchase items.
 
@@ -143,10 +143,15 @@ See [PLUGIN_DOCUMENTATION.md](PLUGIN_DOCUMENTATION.md) for detailed usage and co
 ## 🔧 Development
 
 ### Build
+
+Install a JDK 21 distribution. The Gradle wrapper selects Java 21 for the
+build and the compiler. If Gradle cannot find your JDK, set `JAVA_HOME` to
+its installation directory.
+
+From the repository root, run the checks and build the plugin in `build/libs/`.
+
 ```bash
-git clone https://github.com/0x48lab/best_auction.git
-cd best_auction
-./gradlew shadowJar
+./gradlew clean build
 ```
 
 ### Start the Development Server
