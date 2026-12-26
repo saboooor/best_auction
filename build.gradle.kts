@@ -9,6 +9,9 @@ version = "1.2-SNAPSHOT"
 
 repositories {
     mavenCentral()
+    maven("https://repo.opencollab.dev/main/") {
+        content { includeGroup("org.geysermc.cumulus") }
+    }
     maven("https://repo.papermc.io/repository/maven-public/") {
         name = "papermc-repo"
     }
@@ -19,11 +22,13 @@ repositories {
 }
 
 dependencies {
+    testImplementation(kotlin("test"))
     compileOnly("io.papermc.paper:paper-api:1.21.10-R0.1-SNAPSHOT")
     compileOnly("com.github.MilkBowl:VaultAPI:1.7") {
         exclude(group = "org.bukkit", module = "bukkit")
     }
     implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8")
+    testImplementation("org.geysermc.cumulus:cumulus:1.1.2")
     implementation("org.jetbrains.exposed:exposed-core:0.44.1")
     implementation("org.jetbrains.exposed:exposed-dao:0.44.1")
     implementation("org.jetbrains.exposed:exposed-jdbc:0.44.1")

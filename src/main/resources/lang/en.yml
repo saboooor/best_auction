@@ -83,6 +83,9 @@ mail:
 # UI
 ui:
   auction_house: "Auction House"
+  menu_unavailable: "Auction forms are unavailable. Use /ah search <item> or /ah mail."
+  bid_unavailable: "Bid forms are unavailable. Use /ah bid <id> <amount>."
+  mail_unavailable: "Mailbox forms are unavailable. Use /ah mail collect <id>."
   your_auctions: "Your Auctions"
   search_results: "Search Results"
   mailbox: "Mailbox"

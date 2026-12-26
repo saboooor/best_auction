@@ -15,8 +15,6 @@ import net.kyori.adventure.text.event.ClickCallback
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import java.time.Duration
-import java.util.UUID
-import java.util.function.Consumer
 
 /** One set of menu actions, rendered as a Paper dialog or an optional Floodgate form. */
 object AuctionMenu {
@@ -77,7 +75,11 @@ object AuctionMenu {
         }
         val title = message("ui.auction_house")
         player.closeInventory()
-        if (showBedrock(player, plugin, title, entries)) return
+        val shown = showBedrock(player, plugin, "ui.menu_unavailable") {
+            val options = entries.map { it.label to it.icon.bedrockPath } + (message("ui.close") to Icon.CLOSE.bedrockPath)
+            menu(title, "", options) { index -> entries.getOrNull(index)?.let { schedule(player, plugin, it.action) } }
+        }
+        if (shown) return
         fun spacer() = ActionButton.create(Component.text(" "), null, 1, null)
         fun button(entry: Entry): ActionButton {
             return ActionButton.create(buttonLabel(entry.label, entry.icon), null, 150,
@@ -118,94 +120,10 @@ object AuctionMenu {
         }
     }
 
-    /** Bedrock simple menus cannot contain text fields, so Search opens a custom form. */
     private fun showBedrockSearch(player: Player, plugin: Main) {
-        val floodgate = plugin.server.pluginManager.getPlugin("floodgate") ?: return
-        try {
-            val loader = floodgate.javaClass.classLoader
-            fun type(name: String) = Class.forName(name, true, loader)
-            val apiClass = type("org.geysermc.floodgate.api.FloodgateApi")
-            val api = apiClass.getMethod("getInstance").invoke(null)
-            val formClass = type("org.geysermc.cumulus.form.CustomForm")
-            val builderClass = type("org.geysermc.cumulus.form.CustomForm\$Builder")
-            val genericBuilder = type("org.geysermc.cumulus.form.util.FormBuilder")
-            val builder = formClass.getMethod("builder").invoke(null)
-            val label = plugin.langManager.getMessage(player, "ui.search")
-            genericBuilder.getMethod("title", String::class.java).invoke(builder, label)
-            builderClass.getMethod("input", String::class.java, String::class.java, String::class.java)
-                .invoke(builder, label, "", "")
-            val responseClass = type("org.geysermc.cumulus.response.CustomFormResponse")
-            genericBuilder.getMethod("validResultHandler", Consumer::class.java).invoke(builder, Consumer<Any> { response ->
-                try {
-                    val term = responseClass.getMethod("asInput", Int::class.javaPrimitiveType).invoke(response, 0) as String
-                    schedule(player, plugin) { search(player, plugin, term) }
-                } catch (e: ReflectiveOperationException) {
-                    plugin.logger.warning("Invalid Bedrock search response: ${e.message}")
-                }
-            })
-            val sent = apiClass.getMethod("sendForm", UUID::class.java, genericBuilder)
-                .invoke(api, player.uniqueId, builder) as Boolean
-            if (!sent) fallback(player)
-        } catch (e: ReflectiveOperationException) {
-            plugin.logger.warning("Floodgate search form unavailable: ${e.message}")
-            fallback(player)
-        } catch (e: LinkageError) {
-            plugin.logger.warning("Floodgate search form unavailable: ${e.message}")
-            fallback(player)
+        val label = plugin.langManager.getMessage(player, "ui.search")
+        showBedrock(player, plugin, "ui.menu_unavailable") {
+            text(label, null, label, "", "") { term -> schedule(player, plugin) { search(player, plugin, term) } }
         }
-    }
-
-    private fun schedule(player: Player, plugin: Main, action: () -> Unit) {
-        if (!plugin.isEnabled) return
-        plugin.server.scheduler.runTask(plugin, Runnable { if (player.isOnline) action() })
-    }
-
-    /** Reflection keeps Floodgate/Cumulus optional, as in Lumistones. */
-    private fun showBedrock(player: Player, plugin: Main, title: String, entries: List<Entry>): Boolean {
-        val floodgate = plugin.server.pluginManager.getPlugin("floodgate") ?: return false
-        if (!floodgate.isEnabled) return false
-        var bedrock = false
-        try {
-            val loader = floodgate.javaClass.classLoader
-            fun type(name: String) = Class.forName(name, true, loader)
-            val apiClass = type("org.geysermc.floodgate.api.FloodgateApi")
-            val api = apiClass.getMethod("getInstance").invoke(null)
-            bedrock = apiClass.getMethod("isFloodgatePlayer", UUID::class.java).invoke(api, player.uniqueId) as Boolean
-            if (!bedrock) return false
-            val formClass = type("org.geysermc.cumulus.form.SimpleForm")
-            val builderClass = type("org.geysermc.cumulus.form.SimpleForm\$Builder")
-            val genericBuilder = type("org.geysermc.cumulus.form.util.FormBuilder")
-            val builder = formClass.getMethod("builder").invoke(null)
-            genericBuilder.getMethod("title", String::class.java).invoke(builder, title)
-            builderClass.getMethod("content", String::class.java).invoke(builder, "")
-            val imageType = type("org.geysermc.cumulus.util.FormImage\$Type")
-            val pathType = imageType.enumConstants.first { (it as Enum<*>).name == "PATH" }
-            val buttonMethod = builderClass.getMethod("button", String::class.java, imageType, String::class.java)
-            entries.forEach { buttonMethod.invoke(builder, it.label, pathType, it.icon.bedrockPath) }
-            buttonMethod.invoke(builder, plugin.langManager.getMessage(player, "ui.close"), pathType, Icon.CLOSE.bedrockPath)
-            val responseClass = type("org.geysermc.cumulus.response.SimpleFormResponse")
-            val callback = Consumer<Any> { response ->
-                try {
-                    val selected = responseClass.getMethod("clickedButtonId").invoke(response) as Int
-                    entries.getOrNull(selected)?.let { schedule(player, plugin, it.action) }
-                } catch (e: ReflectiveOperationException) {
-                    plugin.logger.warning("Invalid Bedrock auction form response: ${e.message}")
-                }
-            }
-            genericBuilder.getMethod("validResultHandler", Consumer::class.java).invoke(builder, callback)
-            val sent = apiClass.getMethod("sendForm", UUID::class.java, genericBuilder).invoke(api, player.uniqueId, builder) as Boolean
-            if (!sent) fallback(player)
-            return true
-        } catch (e: ReflectiveOperationException) {
-            plugin.logger.warning("Floodgate auction forms unavailable: ${e.message}")
-        } catch (e: LinkageError) {
-            plugin.logger.warning("Floodgate auction forms unavailable: ${e.message}")
-        }
-        if (bedrock) fallback(player)
-        return bedrock
-    }
-
-    private fun fallback(player: Player) {
-        player.sendMessage("Auction forms are unavailable. Use /ah search <item>, /ah mail.")
     }
 }

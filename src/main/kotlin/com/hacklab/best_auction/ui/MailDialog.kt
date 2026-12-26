@@ -14,8 +14,6 @@ import net.kyori.adventure.text.event.ClickCallback
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.entity.Player
 import java.time.Duration
-import java.util.UUID
-import java.util.function.Consumer
 
 object MailDialog {
     private const val PAGE_SIZE = 12
@@ -56,14 +54,14 @@ object MailDialog {
     private fun message(player: Player, plugin: Main, key: String, vararg args: Any) =
         plugin.langManager.getMessage(player, key, *args)
 
-    private fun schedule(player: Player, plugin: Main, action: () -> Unit) {
-        if (plugin.isEnabled) plugin.server.scheduler.runTask(plugin, Runnable { if (player.isOnline) action() })
-    }
-
     private fun show(player: Player, plugin: Main, title: String, body: String, buttons: List<Button>) {
         if (!player.isOnline) return
         player.closeInventory()
-        if (bedrock(player, plugin, title, body, buttons)) return
+        val shown = showBedrock(player, plugin, "ui.mail_unavailable") {
+            val options = buttons.map { it.label to null } + (message(player, plugin, "ui.close") to null)
+            menu(title, body, options) { index -> buttons.getOrNull(index)?.let { schedule(player, plugin, it.action) } }
+        }
+        if (shown) return
         val actions = buttons.map { button ->
             ActionButton.create(Component.text(button.label), null, 300, DialogAction.customClick({ _, audience ->
                 if (audience is Player && audience.uniqueId == player.uniqueId) schedule(player, plugin, button.action)
@@ -75,47 +73,5 @@ object MailDialog {
                 .type(DialogType.multiAction(actions,
                     ActionButton.create(Component.text(message(player, plugin, "ui.close")), null, 150, null), 1))
         })
-    }
-
-    private fun bedrock(player: Player, plugin: Main, title: String, body: String, buttons: List<Button>): Boolean {
-        val floodgate = plugin.server.pluginManager.getPlugin("floodgate") ?: return false
-        if (!floodgate.isEnabled) return false
-        var detected = false
-        try {
-            fun type(name: String) = Class.forName(name, true, floodgate.javaClass.classLoader)
-            val apiClass = type("org.geysermc.floodgate.api.FloodgateApi")
-            val api = apiClass.getMethod("getInstance").invoke(null)
-            detected = apiClass.getMethod("isFloodgatePlayer", UUID::class.java).invoke(api, player.uniqueId) as Boolean
-            if (!detected) return false
-            val formClass = type("org.geysermc.cumulus.form.SimpleForm")
-            val builderClass = type("org.geysermc.cumulus.form.SimpleForm\$Builder")
-            val genericBuilder = type("org.geysermc.cumulus.form.util.FormBuilder")
-            val builder = formClass.getMethod("builder").invoke(null)
-            genericBuilder.getMethod("title", String::class.java).invoke(builder, title)
-            builderClass.getMethod("content", String::class.java).invoke(builder, body)
-            buttons.forEach { builderClass.getMethod("button", String::class.java).invoke(builder, it.label) }
-            builderClass.getMethod("button", String::class.java).invoke(builder, message(player, plugin, "ui.close"))
-            val responseClass = type("org.geysermc.cumulus.response.SimpleFormResponse")
-            genericBuilder.getMethod("validResultHandler", Consumer::class.java).invoke(builder, Consumer<Any> { response ->
-                try {
-                    val selected = responseClass.getMethod("clickedButtonId").invoke(response) as Int
-                    buttons.getOrNull(selected)?.let { schedule(player, plugin, it.action) }
-                } catch (e: ReflectiveOperationException) {
-                    plugin.logger.warning("Invalid Bedrock mailbox response: ${e.message}")
-                }
-            })
-            if (!(apiClass.getMethod("sendForm", UUID::class.java, genericBuilder).invoke(api, player.uniqueId, builder) as Boolean)) fallback(player)
-            return true
-        } catch (e: ReflectiveOperationException) {
-            plugin.logger.warning("Floodgate mailbox form unavailable: ${e.message}")
-        } catch (e: LinkageError) {
-            plugin.logger.warning("Floodgate mailbox form unavailable: ${e.message}")
-        }
-        if (detected) fallback(player)
-        return detected
-    }
-
-    private fun fallback(player: Player) {
-        player.sendMessage("Mailbox forms are unavailable. Use /ah mail collect <id> to collect an item.")
     }
 }
