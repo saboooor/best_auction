@@ -13,10 +13,22 @@ command:
   help_sell: "- List item in hand [price] [buyout]"
   help_bid: "- Bid on an item"
   help_cancel: "- Cancel your listing"
+  help_history: "- See your past listings"
   help_search: "- Search for items"
   help_mail: "- Open mailbox"
   help_help: "- Show this help"
   help_confirm: "- Confirm cancellation or buyout"
+
+history:
+  usage: "Use /ah history or add a page number, like /ah history 2."
+  header: "Your past listings (page {0} of {1})"
+  entry: "#{0} | {1} x {2} | Listed {3} | {4}"
+  sold: "Sold"
+  unsold: "Unsold"
+  next: "Next page: /ah history {0}"
+  empty: "You have no past listings yet."
+  unknown: "Unknown item"
+  failed: "Could not load your past listings. Please try again."
 
 # Auction System
 auction:

@@ -114,6 +114,19 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 }
             }
             
+            "history" -> {
+                if (sender !is Player) {
+                    sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
+                    return true
+                }
+                val page = if (args.size == 1) 1 else args[1].toIntOrNull()
+                if (page == null || page <= 0 || args.size > 2) {
+                    plugin.langManager.sendErrorMessage(sender, "history.usage")
+                    return true
+                }
+                showAuctionHistory(plugin, sender, page)
+            }
+
             "search" -> {
                 if (sender !is Player) {
                     sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
@@ -457,6 +470,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                     commands.add("testdata")
                 }
             }
+            if (sender is Player) commands.add("history")
             return commands.filter { it.startsWith(args[0].lowercase()) }
         }
 
@@ -507,6 +521,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
         player.sendMessage("§e/$label sell <price> [buyout] §7${plugin.langManager.getMessage(player, "command.help_sell")}")
         player.sendMessage("§e/$label bid <id> <amount> §7${plugin.langManager.getMessage(player, "command.help_bid")}")
         player.sendMessage("§e/$label cancel <id> §7${plugin.langManager.getMessage(player, "command.help_cancel")}")
+        player.sendMessage("§e/$label history [page] §7${plugin.langManager.getMessage(player, "command.help_history")}")
         player.sendMessage("§e/$label search <name> §7${plugin.langManager.getMessage(player, "command.help_search")}")
         player.sendMessage("§e/$label mail §7${plugin.langManager.getMessage(player, "command.help_mail")}")
         player.sendMessage("§e/$label confirm §7${plugin.langManager.getMessage(player, "command.help_confirm")}")

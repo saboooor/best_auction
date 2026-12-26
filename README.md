@@ -56,6 +56,7 @@ Language follows the client locale, falling back to the server default when unav
 /ah bid <ID> <amount>        # Bid on an item
 /ah search <keyword>         # Search for items
 /ah mail                     # Open your mailbox
+/ah history [page]           # See which of your past listings sold
 ```
 
 ### Configuration Example
