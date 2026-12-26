@@ -16,18 +16,22 @@ internal class EventDelivery<T>(
     private val worker: Executor = ForkJoinPool.commonPool()
 ) {
     private var tail = CompletableFuture.completedFuture(Unit)
+    private var accepting = true
     @Volatile private var stopped = false
     private val pending = AtomicInteger()
     val size get() = pending.get()
 
     @Synchronized fun offer(event: T) {
-        if (stopped) return
+        if (!accepting) return
         pending.incrementAndGet()
-        tail = tail.thenComposeAsync({ attempt(event, retries) }, worker).handle { success, _ ->
-            pending.decrementAndGet()
-            if (success != true && !stopped) failed(event)
-            Unit
-        }
+        tail = tail.thenComposeAsync({ attempt(event, retries) }, worker)
+            .whenComplete { success, _ ->
+                if (success != true && !stopped) failed(event)
+            }.handle { _, _ ->
+                // A failing reporter must not leave an exceptional tail and skip the next event.
+                pending.decrementAndGet()
+                Unit
+            }
     }
 
     private fun attempt(event: T, remaining: Int): CompletableFuture<Boolean> {
@@ -47,6 +51,7 @@ internal class EventDelivery<T>(
     /** Give accepted events a bounded chance to finish during plugin disable. */
     fun close(timeoutMillis: Long): Int {
         val last = synchronized(this) {
+            accepting = false
             tail
         }
         try {

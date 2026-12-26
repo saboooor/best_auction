@@ -46,6 +46,20 @@ class EventDeliveryTest {
     }
 
     @Test
+    fun failureReportingCannotSkipTheNextSendOrBreakShutdown() {
+        val direct = Executor { it.run() }
+        val queue = EventDelivery<Int>(0, direct, {
+            calls.add(it)
+            CompletableFuture.completedFuture(it == 2)
+        }, { error("Reporter unavailable") }, direct)
+        queue.offer(1)
+        queue.offer(2)
+        assertEquals(listOf(1, 2), calls)
+        queue.offer(3)
+        assertEquals(0, queue.close(0))
+    }
+
+    @Test
     fun shutdownStopsQueuedSendsAndLateRetries() {
         val queue = delivery { CompletableFuture.completedFuture(false) }
         queue.offer(1)
