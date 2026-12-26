@@ -9,6 +9,13 @@ A sale writes the mail and outstanding payments to SQLite in one transaction.
 Both buyouts and scheduled sales use the same payment process. A rejected
 payment stays in `auction_credits` for the next expiration run.
 
+Retries use the economy provider recorded at settlement. If a different provider
+is active, the credit stays pending until the original provider returns. A credit
+from an older test build with no provider recorded needs manual review. Confirm
+the original provider before setting its identifier (`internal` or `vault:<name>`).
+Keep the same provider while auctions have active bids, as older bids do not
+record the provider that took the money.
+
 ## Interrupted Vault payments
 
 If the server stops during a Vault call or the provider throws, an outstanding

@@ -172,7 +172,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 check(ItemUtils.deserializeItemStack(auctionItem[AuctionItems.itemData]) != null) {
                     "Cannot restore item for auction $itemId"
                 }
-                settlement = settleAuction(auctionItem, Purchase(player.uniqueId, player.name, buyoutPrice))
+                settlement = settleAuction(auctionItem, creditProvider, Purchase(player.uniqueId, player.name, buyoutPrice))
                 if (amountToPay > 0 && !economy.withdrawPlayer(player, amountToPay.toDouble())) {
                     rollback()
                     player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.withdraw_failed")}")
@@ -248,7 +248,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         } catch (e: Exception) {
             plugin.logger.warning("Could not place bid on auction $itemId: ${e.message}")
             if (withdrawn > 0 && economy !is InternalEconomy) {
-                if (!economy.depositPlayer(player, withdrawn.toDouble())) {
+                if (!runCatching { economy.depositPlayer(player, withdrawn.toDouble()) }.getOrDefault(false)) {
                     plugin.logger.severe("Failed to restore $withdrawn to ${player.uniqueId} for auction $itemId")
                 }
             }
@@ -373,7 +373,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         val now = LocalDateTime.now()
         for (id in expiredAuctionIds(now)) {
             try {
-                val result = settleExpired(id, now) { ItemUtils.deserializeItemStack(it) != null }
+                val result = settleExpired(id, now, creditProvider) { ItemUtils.deserializeItemStack(it) != null }
                 if (result != null) notifySettlement(result)
             } catch (e: Exception) {
                 plugin.logger.warning("Could not settle expired auction $id: ${e.message}")
@@ -382,8 +382,10 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         deliverCredits()
     }
 
+    private val creditProvider = if (economy is InternalEconomy) "internal" else "vault:${economy.name}"
+
     private fun deliverCredits(auction: Int? = null) {
-        payCredits(auction, economy is InternalEconomy, { recipient, amount ->
+        payCredits(creditProvider, auction, economy is InternalEconomy, { recipient, amount ->
             economy.depositPlayer(plugin.server.getOfflinePlayer(recipient), amount.toDouble())
         }, plugin.logger::warning)
     }

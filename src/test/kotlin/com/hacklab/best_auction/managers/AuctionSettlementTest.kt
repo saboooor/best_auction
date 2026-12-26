@@ -56,8 +56,8 @@ class AuctionSettlementTest {
         val id = listing()
         bid(id, winner, 60)
         bid(id, loser, 25)
-        assertEquals(winner, settleExpired(id, now) { true }?.buyer?.uuid)
-        assertNull(settleExpired(id, now) { true })
+        assertEquals(winner, settleExpired(id, now, "vault:A") { true }?.buyer?.uuid)
+        assertNull(settleExpired(id, now, "vault:A") { true })
         transaction {
             assertEquals(0L, Bids.selectAll().count())
             val mail = MailBox.selectAll().single()
@@ -68,7 +68,7 @@ class AuctionSettlementTest {
             assertEquals(60L, row[AuctionItems.currentPrice])
         }
         val paid = mutableListOf<Pair<UUID, Long>>()
-        repeat(2) { payCredits(deposit = { uuid, amount -> paid.add(uuid to amount) }, warn = { fail(it) }) }
+        repeat(2) { payCredits("vault:A", deposit = { uuid, amount -> paid.add(uuid to amount) }, warn = { fail(it) }) }
         assertEquals(listOf(seller to 60L, loser to 25L), paid)
     }
 
@@ -76,9 +76,9 @@ class AuctionSettlementTest {
     fun unsoldItemReturnsOnlyAtTheDeadline() {
         val id = listing()
         listing(now.plusMinutes(1))
-        assertNull(settleExpired(id, now.minusSeconds(1)) { true })
+        assertNull(settleExpired(id, now.minusSeconds(1), "vault:A") { true })
         assertEquals(listOf(id), expiredAuctionIds(now))
-        assertNull(assertNotNull(settleExpired(id, now) { true }).buyer)
+        assertNull(assertNotNull(settleExpired(id, now, "vault:A") { true }).buyer)
         assertTrue(expiredAuctionIds(now).isEmpty())
         transaction {
             assertEquals(seller.toString(), MailBox.selectAll().single()[MailBox.playerUuid])
@@ -90,7 +90,7 @@ class AuctionSettlementTest {
     fun unreadableItemDoesNotConsumeBids() {
         val id = listing()
         bid(id, winner, 60)
-        assertFailsWith<IllegalStateException> { settleExpired(id, now) { false } }
+        assertFailsWith<IllegalStateException> { settleExpired(id, now, "vault:A") { false } }
         assertEquals(listOf(id), expiredAuctionIds(now))
         transaction {
             assertEquals(1L, Bids.selectAll().count())
@@ -103,11 +103,11 @@ class AuctionSettlementTest {
         val id = listing()
         bid(id, winner, 60)
         bid(id, loser, 25)
-        transaction { settleAuction(AuctionItems.selectAll().single(), Purchase(winner, "Buyer", 80)) }
+        transaction { settleAuction(AuctionItems.selectAll().single(), "vault:A", Purchase(winner, "Buyer", 80)) }
         val paid = mutableListOf<Pair<UUID, Long>>()
-        payCredits(id, deposit = { uuid, amount -> uuid != loser && paid.add(uuid to amount) }, warn = {})
+        payCredits("vault:A", id, deposit = { uuid, amount -> uuid != loser && paid.add(uuid to amount) }, warn = {})
         assertEquals(listOf(seller to 80L), paid)
-        payCredits(deposit = { uuid, amount -> paid.add(uuid to amount) }, warn = { fail(it) })
+        payCredits("vault:A", deposit = { uuid, amount -> paid.add(uuid to amount) }, warn = { fail(it) })
         assertEquals(listOf(seller to 80L, loser to 25L), paid)
     }
 
@@ -115,11 +115,11 @@ class AuctionSettlementTest {
     fun ambiguousDepositIsHeldForReview() {
         val id = listing()
         bid(id, winner, 60)
-        settleExpired(id, now) { true }
+        settleExpired(id, now, "vault:A") { true }
         var warned = false
-        payCredits(deposit = { _, _ -> error("Provider disconnected") }, warn = { warned = true })
+        payCredits("vault:A", deposit = { _, _ -> error("Provider disconnected") }, warn = { warned = true })
         assertTrue(warned)
-        payCredits(deposit = { _, _ -> fail("Attempted double payment") }, warn = { fail(it) })
+        payCredits("vault:A", deposit = { _, _ -> fail("Attempted double payment") }, warn = { fail(it) })
         transaction { assertTrue(AuctionCredits.selectAll().single()[AuctionCredits.processing]) }
     }
 
@@ -127,13 +127,41 @@ class AuctionSettlementTest {
     fun rejectedInternalPaymentRollsBackTheCreditRemoval() {
         val id = listing()
         bid(id, winner, 60)
-        settleExpired(id, now) { true }
-        payCredits(internalEconomy = true, deposit = { _, _ -> false }, warn = {})
+        settleExpired(id, now, "internal") { true }
+        payCredits("internal", internalEconomy = true, deposit = { _, _ -> false }, warn = {})
         transaction { assertEquals(1L, AuctionCredits.selectAll().count()) }
-        payCredits(internalEconomy = true, deposit = { uuid, amount ->
+        payCredits("internal", internalEconomy = true, deposit = { uuid, amount ->
             uuid == seller && amount == 60L
         }, warn = { fail(it) })
         transaction { assertEquals(0L, AuctionCredits.selectAll().count()) }
+    }
+
+    @Test
+    fun existingCreditsWithoutAProviderStayPendingAfterUpgrade() {
+        transaction {
+            exec("ALTER TABLE auction_credits DROP COLUMN provider")
+            exec("INSERT INTO auction_credits (auction_id, recipient, amount, processing) VALUES (1, '$seller', 60, 0)")
+        }
+        transaction { SchemaUtils.createMissingTablesAndColumns(AuctionCredits) }
+        payCredits("internal", internalEconomy = true, deposit = { _, _ -> fail("Unknown provider") }, warn = {})
+        transaction { assertNull(AuctionCredits.selectAll().single()[AuctionCredits.provider]) }
+    }
+
+    @Test
+    fun aProviderChangeCannotRedirectOrDiscardAPendingPayment() {
+        val id = listing()
+        bid(id, winner, 60)
+        settleExpired(id, now, "vault:A") { true }
+        for (current in listOf("internal", "vault:B")) {
+            val warnings = mutableListOf<String>()
+            payCredits(current, internalEconomy = current == "internal",
+                deposit = { _, _ -> fail("Wrong provider") }, warn = { warnings.add(it) })
+            assertContains(warnings.single(), "vault:A")
+        }
+        val paid = mutableListOf<Pair<UUID, Long>>()
+        payCredits("vault:A", deposit = { uuid, amount -> paid.add(uuid to amount) }, warn = { fail(it) })
+        assertEquals(listOf(seller to 60L), paid)
+        transaction { assertTrue(AuctionCredits.selectAll().empty()) }
     }
 
     @Test
@@ -141,7 +169,7 @@ class AuctionSettlementTest {
         val id = listing(now.plusHours(1))
         bid(id, loser, 25)
         transaction {
-            settleAuction(AuctionItems.selectAll().single(), Purchase(winner, "Buyer", 80))
+            settleAuction(AuctionItems.selectAll().single(), "vault:A", Purchase(winner, "Buyer", 80))
             rollback()
         }
         transaction {

@@ -16,7 +16,8 @@ class DatabaseManager(private val dataFolder: File) {
         Database.connect("jdbc:sqlite:${dbFile.absolutePath}", "org.sqlite.JDBC")
         
         transaction {
-            SchemaUtils.create(AuctionItems, Bids, MailBox, AuctionSettings, PlayerLanguageSettings, CloudSyncStatus, PlayerBalances, AuctionCredits)
+            SchemaUtils.create(AuctionItems, Bids, MailBox, AuctionSettings, PlayerLanguageSettings, CloudSyncStatus, PlayerBalances)
+            SchemaUtils.createMissingTablesAndColumns(AuctionCredits)
         }
     }
 }

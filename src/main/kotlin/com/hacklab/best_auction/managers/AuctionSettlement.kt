@@ -22,7 +22,7 @@ internal data class Settlement(
 )
 
 /** Called in the transaction that reads the auction and, for a buyout, charges the difference. */
-internal fun settleAuction(row: ResultRow, buyout: Purchase? = null): Settlement {
+internal fun settleAuction(row: ResultRow, provider: String, buyout: Purchase? = null): Settlement {
     val id = row[AuctionItems.id].value
     val seller = UUID.fromString(row[AuctionItems.sellerUuid])
     val sellerName = row[AuctionItems.sellerName]
@@ -51,6 +51,7 @@ internal fun settleAuction(row: ResultRow, buyout: Purchase? = null): Settlement
     fun credit(player: UUID, value: Long) {
         AuctionCredits.insert {
             it[auctionId] = id
+            it[AuctionCredits.provider] = provider
             it[recipient] = player.toString()
             it[amount] = value
         }
@@ -67,13 +68,13 @@ internal fun expiredAuctionIds(now: LocalDateTime): List<Int> = transaction {
     }.map { it[AuctionItems.id].value }
 }
 
-internal fun settleExpired(id: Int, now: LocalDateTime, canRestore: (String) -> Boolean): Settlement? = transaction {
+internal fun settleExpired(id: Int, now: LocalDateTime, provider: String, canRestore: (String) -> Boolean): Settlement? = transaction {
     val row = AuctionItems.select {
         (AuctionItems.id eq id) and AuctionItems.isActive and not(AuctionItems.isSold) and
             (AuctionItems.expiresAt lessEq now)
     }.singleOrNull() ?: return@transaction null
     check(canRestore(row[AuctionItems.itemData])) { "Cannot restore item for auction $id" }
-    settleAuction(row)
+    settleAuction(row, provider)
 }
 
 /**
@@ -81,6 +82,7 @@ internal fun settleExpired(id: Int, now: LocalDateTime, canRestore: (String) -> 
  * throws or the server stops mid-call, leave the claim for review instead of paying twice.
  */
 internal fun payCredits(
+    provider: String,
     auction: Int? = null,
     internalEconomy: Boolean = false,
     deposit: (UUID, Long) -> Boolean,
@@ -93,9 +95,14 @@ internal fun payCredits(
     }
     for (row in pending) {
         val id = row[AuctionCredits.id]
-        val uuid = UUID.fromString(row[AuctionCredits.recipient])
+        if (row[AuctionCredits.provider] != provider) {
+            warn("Credit $id held for review. Expected provider ${row[AuctionCredits.provider]}, current provider $provider")
+            continue
+        }
+        val recipient = row[AuctionCredits.recipient]
         val amount = row[AuctionCredits.amount]
         try {
+            val uuid = UUID.fromString(recipient)
             if (internalEconomy) {
                 // The internal provider uses this same SQLite transaction.
                 transaction {
@@ -122,7 +129,7 @@ internal fun payCredits(
                 warn("Credit $id ($amount to $uuid) was rejected and will be retried")
             }
         } catch (e: Exception) {
-            warn("Check credit $id ($amount to $uuid) before retrying: ${e.message}")
+            warn("Check credit $id ($amount to $recipient) before retrying: ${e.message}")
         }
     }
 }

@@ -75,6 +75,7 @@ object PlayerBalances : IntIdTable("player_balances") {
 internal object AuctionCredits : IntIdTable("auction_credits") {
     val auctionId = integer("auction_id")
     val recipient = varchar("recipient", 36)
+    val provider = text("provider").nullable()
     val amount = long("amount")
     val processing = bool("processing").default(false)
 }
