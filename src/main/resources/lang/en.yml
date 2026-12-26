@@ -70,6 +70,8 @@ mail:
   mail_sent: "Mail sent to {0}!"
   mail_collected: "Mail collected!"
   mail_not_found: "Mail not found!"
+  restore_failed: "Could not restore this item. Please contact an admin."
+  inventory_full: "Inventory full! Clear some space and try again."
   mail_header: "=== Your Mailbox ==="
   mail_item: "Item: {0}"
   mail_reason: "Reason: {0}"
