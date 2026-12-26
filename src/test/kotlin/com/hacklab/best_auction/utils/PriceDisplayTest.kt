@@ -27,6 +27,17 @@ class PriceDisplayTest {
     }
 
     @Test
+    fun minimumBidMessageIncludesCurrencyOnlyOnce() {
+        val messages = requireNotNull(javaClass.getResourceAsStream("/lang/en.yml")).reader().use {
+            YamlConfiguration.loadConfiguration(it)
+        }
+        val template = assertNotNull(messages.getString("auction.bid_too_low_formatted"))
+        for (price in listOf(ItemUtils.formatPriceWithCurrency(1001, null), "£1001")) {
+            assertEquals("Bid amount too low! Minimum bid: $price", java.text.MessageFormat.format(template, price))
+        }
+    }
+
+    @Test
     fun providerKeepsCurrencyPlacementAndNoStrayFractionalDigits() {
         val provider = mock(EconomyProvider::class.java)
         `when`(provider.format(1500.0)).thenReturn("$1500.00", "$1,500.00", "1.500,00 EUR", "1\u202F500 coins")
