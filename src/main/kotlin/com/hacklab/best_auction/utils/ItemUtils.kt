@@ -78,60 +78,52 @@ object ItemUtils {
     }
     
     fun formatPrice(price: Long): String {
-        return when {
-            price >= 1000000 -> String.format("%.2fM", price / 1000000.0)
-            price >= 1000 -> String.format("%.1fK", price / 1000.0)
-            else -> price.toString()
+        val scale = when {
+            price >= 1_000_000_000 -> 9
+            price >= 1_000_000 -> 6
+            price >= 1_000 -> 3
+            else -> return price.toString()
         }
+        // Never round a minimum bid or a buyout to a different amount.
+        val compact = java.math.BigDecimal.valueOf(price, scale).stripTrailingZeros()
+        if (compact.scale() > 2) return price.toString()
+        val suffix = when (scale) {
+            9 -> "B"
+            6 -> "M"
+            else -> "K"
+        }
+        return compact.toPlainString() + suffix
     }
-    
+
+    private val currencyAmount = Regex("""[0-9]+(?:[.,'’ \u00a0\u202f][0-9]+)*""")
+
+    private fun compactCurrency(formatted: String, price: Long, amount: String): String? {
+        val match = currencyAmount.find(formatted) ?: return null
+        val whole = price.toString()
+        val number = match.value
+        if (number.filter(Char::isDigit) != whole) {
+            // Providers can group thousands and append a zero fraction, e.g. $1,500.00.
+            val decimal = number.lastIndexOfAny(charArrayOf('.', ','))
+            if (decimal < 0 || number.substring(decimal + 1).any { it != '0' } ||
+                number.take(decimal).filter(Char::isDigit) != whole) return null
+        }
+        return if (amount == whole) formatted else formatted.replaceRange(match.range, amount)
+    }
+
     fun formatPriceWithCurrency(price: Long, economy: com.hacklab.best_auction.economy.EconomyProvider?, plugin: com.hacklab.best_auction.Main? = null): String {
+        val amount = formatPrice(price)
+        val config = plugin?.config
+        val fallback = config?.getString("currency.fallback_currency")?.takeIf { it.isNotBlank() } ?: "gil"
+        val symbol = config?.getString("currency.currency_symbol").orEmpty()
         return try {
-            val formattedAmount = when {
-                price >= 1000000 -> String.format("%.2fM", price / 1000000.0)
-                price >= 1000 -> String.format("%.1fK", price / 1000.0)
-                else -> price.toString()
+            if (economy != null && config?.getBoolean("currency.use_vault_format", true) != false) {
+                compactCurrency(economy.format(price.toDouble()), price, amount)?.let { return it }
             }
-
-            // Get fallback currency from config
-            val fallbackCurrency = plugin?.config?.getString("currency.fallback_currency") ?: "gil"
-            val useVaultFormat = plugin?.config?.getBoolean("currency.use_vault_format") ?: true
-            val currencySymbol = plugin?.config?.getString("currency.currency_symbol") ?: ""
-
-            // If economy provider is null, use manual format
-            if (economy == null) {
-                return if (currencySymbol.isNotBlank()) {
-                    "$currencySymbol$formattedAmount"
-                } else {
-                    "$formattedAmount $fallbackCurrency"
-                }
-            }
-
-            // If use_vault_format is false, use manual format with economy's currency name
-            if (!useVaultFormat) {
-                return if (currencySymbol.isNotBlank()) {
-                    "$currencySymbol$formattedAmount"
-                } else {
-                    val currencyName = economy.currencyNamePlural().takeIf { it.isNotBlank() } ?: fallbackCurrency
-                    "$formattedAmount $currencyName"
-                }
-            }
-
-            // Try to get currency format from economy provider
-            val economyFormatted = economy.format(price.toDouble())
-
-            // If formatting fails or returns unexpected result, use fallback
-            if (economyFormatted.isNullOrBlank() || !economyFormatted.contains(price.toString())) {
-                val currencyName = economy.currencyNamePlural().takeIf { it.isNotBlank() } ?: fallbackCurrency
-                return "$formattedAmount $currencyName"
-            }
-
-            // Replace full amount with abbreviated amount but keep currency format
-            economyFormatted.replace(price.toString(), formattedAmount)
-        } catch (e: Exception) {
-            // Ultimate fallback to default format if any error occurs
-            val fallbackCurrency = plugin?.config?.getString("currency.fallback_currency") ?: "gil"
-            "${formatPrice(price)} $fallbackCurrency"
+            if (symbol.isNotBlank()) return "$symbol$amount"
+            val currency = economy?.currencyNamePlural()?.takeIf { it.isNotBlank() } ?: fallback
+            "$amount $currency"
+        } catch (_: Exception) {
+            if (symbol.isNotBlank()) "$symbol$amount" else "$amount $fallback"
         }
     }
     
