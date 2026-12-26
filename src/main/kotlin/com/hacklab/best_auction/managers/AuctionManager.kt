@@ -206,10 +206,17 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 val funded = replaceBid(itemId, player.uniqueId.toString(), player.name, bidAmount,
                     restore = { restoreBidBalance(player, itemId, it) }
                 ) { difference ->
-                    if (economy.has(player, difference.toDouble())) {
-                        economy.withdrawPlayer(player, difference.toDouble())
-                    } else {
-                        error = "auction.bid_insufficient_funds"
+                    try {
+                        if (economy.has(player, difference.toDouble())) {
+                            economy.withdrawPlayer(player, difference.toDouble())
+                        } else {
+                            error = "auction.bid_insufficient_funds"
+                            false
+                        }
+                    } catch (e: Exception) {
+                        // The provider may have taken the money before disconnecting.
+                        plugin.logger.severe("Check bid withdrawal of $difference for ${player.uniqueId} on auction $itemId: ${e.message}")
+                        error = "auction.bid_payment_uncertain"
                         false
                     }
                 }

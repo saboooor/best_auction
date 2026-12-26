@@ -1,7 +1,14 @@
 package com.hacklab.best_auction.managers
 
+import com.hacklab.best_auction.Main
 import com.hacklab.best_auction.database.AuctionItems
 import com.hacklab.best_auction.database.Bids
+import com.hacklab.best_auction.economy.EconomyProvider
+import com.hacklab.best_auction.utils.LangManager
+import org.bukkit.entity.Player
+import org.mockito.Mockito.*
+import java.util.UUID
+import java.util.logging.Logger
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.transactions.TransactionManager
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -51,6 +58,31 @@ class BidEscrowTest {
     fun failedRaisePreservesTheBidAndPrice() {
         transaction(db) { replaceBid(itemId, "a", "A", 25) { true } }
         assertFalse(transaction(db) { replaceBid(itemId, "a", "A", 30) { false } })
+        assertEquals(25L, price())
+        transaction(db) { assertEquals(25L, Bids.selectAll().single()[Bids.bidAmount]) }
+    }
+
+    @Test
+    fun uncertainWithdrawalDoesNotLoseAnExistingBidOrRetryPayment() {
+        TransactionManager.defaultDatabase = db
+        val player = mock(Player::class.java)
+        val id = UUID.randomUUID()
+        `when`(player.uniqueId).thenReturn(id)
+        `when`(player.name).thenReturn("Bidder")
+        val plugin = mock(Main::class.java)
+        val lang = mock(LangManager::class.java)
+        `when`(plugin.logger).thenReturn(Logger.getAnonymousLogger())
+        `when`(plugin.langManager).thenReturn(lang)
+        val provider = mock(EconomyProvider::class.java)
+        `when`(provider.has(player, 5.0)).thenReturn(true)
+        `when`(provider.withdrawPlayer(player, 5.0)).thenThrow(IllegalStateException("Disconnected"))
+        val auctions = AuctionManager(plugin, provider, mock(CloudEventManager::class.java))
+        transaction(db) { replaceBid(itemId, id.toString(), "Bidder", 25) { true } }
+
+        assertFalse(auctions.placeBid(player, itemId, 30))
+        verify(provider).withdrawPlayer(player, 5.0)
+        verify(provider, never()).depositPlayer(player, 5.0)
+        verify(lang).sendErrorMessage(player, "auction.bid_payment_uncertain")
         assertEquals(25L, price())
         transaction(db) { assertEquals(25L, Bids.selectAll().single()[Bids.bidAmount]) }
     }
