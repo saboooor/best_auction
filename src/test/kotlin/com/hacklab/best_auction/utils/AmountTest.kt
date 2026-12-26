@@ -39,7 +39,11 @@ class AmountTest {
         val handler = AuctionCommand(plugin)
         handler.onCommand(player, command, "ah", arrayOf("sell", "10", "oops"))
         verify(messages).sendErrorMessage(player, "auction.invalid_buyout")
+        handler.onCommand(player, command, "ah", arrayOf("sell", "9007199254740991"))
+        verify(messages).sendErrorMessage(player, "auction.start_too_high", "9007199254740990")
         verifyNoInteractions(auctions)
+        handler.onCommand(player, command, "ah", arrayOf("sell", "9007199254740990", "9007199254740991"))
+        verify(auctions).listItem(player, ItemUtils.MAX_AMOUNT - 1, ItemUtils.MAX_AMOUNT)
         handler.onCommand(player, command, "ah", arrayOf("sell", "10"))
         verify(auctions).listItem(player, 10L, null)
     }

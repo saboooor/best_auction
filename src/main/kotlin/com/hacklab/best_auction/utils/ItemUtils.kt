@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.util.*
 
 object ItemUtils {
+    internal const val MAX_AMOUNT = 9_007_199_254_740_991L
     
     fun serializeItemStack(item: ItemStack): String {
         return try {
@@ -151,7 +152,7 @@ object ItemUtils {
         val value = number.replace(",", "").replace(" ", "").toBigDecimalOrNull() ?: return null
         return try {
             // All economy providers receive a Double. Keep every whole-unit difference exact.
-            value.movePointRight(places).longValueExact().takeIf { it <= 9_007_199_254_740_991L }
+            value.movePointRight(places).longValueExact().takeIf { it <= MAX_AMOUNT }
         } catch (_: ArithmeticException) {
             null
         }
