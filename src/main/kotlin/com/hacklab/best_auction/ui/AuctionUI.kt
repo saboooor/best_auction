@@ -1,6 +1,7 @@
 package com.hacklab.best_auction.ui
 
 import com.hacklab.best_auction.Main
+import com.hacklab.best_auction.commands.checkAuctionAccess
 import com.hacklab.best_auction.data.AuctionCategory
 import com.hacklab.best_auction.data.AuctionItem
 import com.hacklab.best_auction.utils.ItemUtils
@@ -304,6 +305,7 @@ class AuctionUI : Listener {
         if (!isAuctionUI) return
 
         event.isCancelled = true
+        if (!plugin.checkAuctionAccess(player)) return
 
         val clickedItem = event.currentItem ?: return
 
