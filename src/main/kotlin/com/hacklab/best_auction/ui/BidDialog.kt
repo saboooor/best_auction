@@ -1,6 +1,7 @@
 package com.hacklab.best_auction.ui
 
 import com.hacklab.best_auction.Main
+import com.hacklab.best_auction.commands.checkAuctionAccess
 import com.hacklab.best_auction.data.AuctionItem
 import com.hacklab.best_auction.utils.ItemUtils
 import io.papermc.paper.dialog.Dialog
@@ -36,7 +37,8 @@ object BidDialog {
             add(message("time.remaining", ItemUtils.formatTimeRemaining(auction.expiresAt, plugin.langManager, player)))
             add("${message("auction.bid_format_example")}: 1000, 1k, 1.5k, 1m")
         }.joinToString("\n")
-        val submit: (String) -> Unit = { input ->
+        val submit: (String) -> Unit = submit@{ input ->
+            if (!plugin.checkAuctionAccess(player)) return@submit
             val amount = ItemUtils.parseAmount(input.trim())
             when {
                 amount == null || amount <= 0 -> open(player, plugin, auction, changing, input.take(32), message("auction.invalid_bid_format"))

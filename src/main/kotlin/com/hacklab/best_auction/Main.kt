@@ -2,6 +2,7 @@ package com.hacklab.best_auction
 
 import com.hacklab.best_auction.commands.AuctionCommand
 import com.hacklab.best_auction.commands.EconomyCommand
+import com.hacklab.best_auction.commands.configureAuctionAccess
 import com.hacklab.best_auction.database.DatabaseManager
 import com.hacklab.best_auction.economy.EconomyProvider
 import com.hacklab.best_auction.economy.InternalEconomy
@@ -65,7 +66,10 @@ class Main : JavaPlugin() {
         bidHandler = BidHandler(this)
         searchHandler = SearchHandler(this)
 
-        getCommand("auction")?.setExecutor(AuctionCommand(this))
+        getCommand("auction")?.let { command ->
+            command.configureAuctionAccess(config)
+            command.setExecutor(AuctionCommand(this))
+        }
 
         server.pluginManager.registerEvents(AuctionUI(), this)
         server.pluginManager.registerEvents(bidHandler, this)

@@ -1,6 +1,7 @@
 package com.hacklab.best_auction.ui
 
 import com.hacklab.best_auction.Main
+import com.hacklab.best_auction.commands.checkAuctionAccess
 import com.hacklab.best_auction.data.MailItem
 import com.hacklab.best_auction.utils.ItemUtils
 import io.papermc.paper.dialog.Dialog
@@ -42,6 +43,7 @@ object MailDialog {
             message(player, plugin, "mail.mail_date", ItemUtils.formatDate(item.createdAt, plugin))
         show(player, plugin, message(player, plugin, "ui.mailbox"), body, listOf(
             Button(message(player, plugin, "mail.collect_button")) {
+                if (!plugin.checkAuctionAccess(player)) return@Button
                 plugin.mailManager.collectMail(player, item.id)
                 open(player, plugin, page)
             },

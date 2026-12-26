@@ -16,6 +16,9 @@ permissions:
   auction.admin:
     description: Admin permissions for auction commands
     default: op
+  bestauction.use:
+    description: Access the auction house when permission checks are enabled
+    default: false
   auction.use:
     description: Basic auction usage permissions
     default: true

@@ -1,6 +1,7 @@
 package com.hacklab.best_auction.handlers
 
 import com.hacklab.best_auction.Main
+import com.hacklab.best_auction.commands.checkAuctionAccess
 import com.hacklab.best_auction.utils.ItemUtils
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
@@ -103,7 +104,9 @@ class BidHandler(private val plugin: Main) : Listener {
         player.sendMessage("§7${plugin.langManager.getMessage(player, "auction.bid_amount")}: §e${ItemUtils.formatPrice(bidAmount)} gil")
         
         plugin.server.scheduler.runTask(plugin, Runnable {
-            plugin.auctionManager.placeBid(player, session.itemId, bidAmount)
+            if (player.isOnline && plugin.checkAuctionAccess(player)) {
+                plugin.auctionManager.placeBid(player, session.itemId, bidAmount)
+            }
         })
     }
     
