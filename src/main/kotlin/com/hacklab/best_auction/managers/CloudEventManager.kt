@@ -244,7 +244,21 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun validateToken(): CompletableFuture<Boolean> {
-        val validation = token.begin()
+        return validateToken(token.begin())
+    }
+
+    internal fun validateForCommand(reply: (Boolean) -> Unit) {
+        val request = token.begin()
+        val scheduler = plugin.server.scheduler
+        validateToken(request).thenAccept { valid ->
+            if (plugin.isEnabled) scheduler.runTask(plugin, Runnable {
+                // A second rotation may have arrived between HTTP completion and this tick.
+                if (token.isCurrent(request)) reply(valid)
+            })
+        }
+    }
+
+    private fun validateToken(validation: CloudToken.Validation): CompletableFuture<Boolean> {
         if (!isEnabled || validation.value.isBlank()) {
             return CompletableFuture.completedFuture(token.complete(validation, false))
         }

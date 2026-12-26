@@ -28,6 +28,23 @@ class CloudTokenTest {
     }
 
     @Test
+    fun delayedCommandRepliesBelongOnlyToTheCurrentValidation() {
+        val token = CloudToken(YamlConfiguration())
+        token.replace("first")
+        val first = token.begin()
+        assertTrue(token.complete(first, true))
+        assertTrue(token.isCurrent(first))
+        assertFalse(token.complete(first, false))
+        assertEquals("first", token.validated)
+        val second = token.begin()
+        assertFalse(token.isCurrent(first))
+        assertFalse(token.complete(second, false))
+        assertTrue(token.isCurrent(second))
+        token.replace("new")
+        assertFalse(token.isCurrent(second))
+    }
+
+    @Test
     fun latestValidationWinsAndRotationInvalidatesImmediately() {
         val token = CloudToken(YamlConfiguration())
         token.replace("current")

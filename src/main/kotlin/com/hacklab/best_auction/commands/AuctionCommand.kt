@@ -174,7 +174,8 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                     }
                     "validate" -> {
                         sender.sendMessage(plugin.langManager.getMessage("cloud.validating_token"))
-                        plugin.cloudEventManager.forceTokenValidation().thenAccept { valid ->
+                        plugin.cloudEventManager.validateForCommand { valid ->
+                            if (sender is Player && !sender.isOnline) return@validateForCommand
                             if (valid) {
                                 sender.sendMessage(plugin.langManager.getMessage("cloud.token_validation_success"))
                             } else {
@@ -208,7 +209,8 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                         plugin.saveConfig()
                         sender.sendMessage(plugin.langManager.getMessage("cloud.token_set_validating"))
                         plugin.cloudEventManager.updateToken(token)
-                        plugin.cloudEventManager.forceTokenValidation().thenAccept { valid ->
+                        plugin.cloudEventManager.validateForCommand { valid ->
+                            if (sender is Player && !sender.isOnline) return@validateForCommand
                             if (valid) {
                                 sender.sendMessage(plugin.langManager.getMessage("cloud.token_set_success"))
                             } else {
