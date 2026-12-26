@@ -57,12 +57,13 @@ class BidHandler(private val plugin: Main) : Listener {
         confirmations.start(player.uniqueId, CancellationSession(auctionId))
     }
 
-    @EventHandler
-    fun onPlayerQuit(event: PlayerQuitEvent) {
-        val id = event.player.uniqueId
-        confirmations.clear(id)
-        activeBids.remove(id)
+    internal fun clearPending(player: Player) {
+        confirmations.clear(player.uniqueId)
+        activeBids.remove(player.uniqueId)
     }
+
+    @EventHandler
+    fun onPlayerQuit(event: PlayerQuitEvent) = clearPending(event.player)
 
     fun handleConfirmCommand(sender: CommandSender) {
         if (sender !is Player) {

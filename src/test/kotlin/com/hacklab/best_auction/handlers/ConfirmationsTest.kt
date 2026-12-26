@@ -38,6 +38,26 @@ class ConfirmationsTest {
     }
 
     @Test
+    fun switchingToDialogInputInvalidatesEarlierConfirmations() {
+        val plugin = mock(Main::class.java)
+        val auctions = mock(AuctionManager::class.java)
+        val messages = mock(LangManager::class.java)
+        val player = mock(Player::class.java)
+        `when`(plugin.auctionManager).thenReturn(auctions)
+        `when`(plugin.langManager).thenReturn(messages)
+        `when`(player.uniqueId).thenReturn(owner)
+        val handler = BidHandler(plugin)
+        handler.startCancellation(player, 1)
+        handler.clearPending(player)
+        handler.handleConfirmCommand(player)
+        handler.startBuyout(player, 2, 100)
+        handler.clearPending(player)
+        handler.handleConfirmCommand(player)
+        verifyNoInteractions(auctions)
+        verify(messages, times(2)).sendErrorMessage(player, "general.no_pending_confirmation")
+    }
+
+    @Test
     fun quittingDiscardsPendingBuyout() {
         val plugin = mock(Main::class.java)
         val auctions = mock(AuctionManager::class.java)
