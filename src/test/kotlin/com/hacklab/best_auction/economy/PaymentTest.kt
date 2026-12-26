@@ -1,6 +1,10 @@
 package com.hacklab.best_auction.economy
 
 import com.hacklab.best_auction.Main
+import com.hacklab.best_auction.commands.EconomyCommand
+import com.hacklab.best_auction.utils.LangManager
+import org.bukkit.Server
+import org.bukkit.command.Command
 import com.hacklab.best_auction.database.PlayerBalances
 import org.bukkit.configuration.file.YamlConfiguration
 import org.bukkit.entity.Player
@@ -72,6 +76,31 @@ class PaymentTest {
         `when`(provider.depositPlayer(from, 50.0)).thenReturn(true)
         assertFalse(provider.transfer(from, to, 50))
         verify(provider).depositPlayer(from, 50.0)
+    }
+
+    @Test
+    fun providerFailuresBeforeAndAfterATransferDoNotInviteADuplicatePayment() {
+        val provider = mock(EconomyProvider::class.java)
+        val server = mock(Server::class.java)
+        val lang = mock(LangManager::class.java)
+        `when`(plugin.server).thenReturn(server)
+        `when`(plugin.langManager).thenReturn(lang)
+        `when`(plugin.getEconomyProvider()).thenReturn(provider)
+        `when`(server.getPlayerExact("Recipient")).thenReturn(to)
+        `when`(provider.has(from, 50.0)).thenThrow(IllegalStateException("Offline")).thenReturn(true)
+        `when`(provider.withdrawPlayer(from, 50.0)).thenReturn(true)
+        `when`(provider.depositPlayer(to, 50.0)).thenReturn(true)
+        `when`(provider.format(50.0)).thenThrow(IllegalStateException("Format failed"))
+        val handler = EconomyCommand(plugin, EconomyCommand.CommandType.PAY)
+        fun pay() = handler.onCommand(from, mock(Command::class.java), "pay", arrayOf("Recipient", "50"))
+        assertTrue(pay())
+        verify(provider, never()).withdrawPlayer(from, 50.0)
+        verify(lang).sendErrorMessage(from, "general.unknown_error")
+        assertTrue(pay())
+        verify(provider).withdrawPlayer(from, 50.0)
+        verify(provider).depositPlayer(to, 50.0)
+        verify(lang).getMessage(from, "economy.pay_success", "Recipient", "50")
+        verify(lang).getMessage(to, "economy.pay_received", "Sender", "50")
     }
 
     @Test

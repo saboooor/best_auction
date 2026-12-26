@@ -81,7 +81,14 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
             return
         }
 
-        if (!economyProvider.has(sender, amount.toDouble())) {
+        val hasFunds = try {
+            economyProvider.has(sender, amount.toDouble())
+        } catch (e: Exception) {
+            plugin.logger.warning("Could not check balance for ${sender.uniqueId}: ${e.message}")
+            plugin.langManager.sendErrorMessage(sender, "general.unknown_error")
+            return
+        }
+        if (!hasFunds) {
             plugin.langManager.sendErrorMessage(sender, "economy.pay_not_enough")
             return
         }
@@ -93,7 +100,12 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
             false
         }
         if (paid) {
-            val formattedAmount = economyProvider.format(amount.toDouble())
+            // A formatter failure after a successful transfer must not look like a failed payment.
+            val formattedAmount = try {
+                economyProvider.format(amount.toDouble())
+            } catch (_: Exception) {
+                amount.toString()
+            }
             sender.sendMessage(plugin.langManager.getMessage(sender, "economy.pay_success", target.name, formattedAmount))
             target.sendMessage(plugin.langManager.getMessage(target, "economy.pay_received", sender.name, formattedAmount))
         } else {
