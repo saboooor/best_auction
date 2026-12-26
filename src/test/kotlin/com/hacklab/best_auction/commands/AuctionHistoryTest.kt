@@ -6,6 +6,7 @@ import com.hacklab.best_auction.utils.LangManager
 import org.bukkit.Server
 import org.bukkit.command.Command
 import org.bukkit.entity.Player
+import org.bukkit.plugin.IllegalPluginAccessException
 import org.bukkit.scheduler.BukkitScheduler
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.transactions.TransactionManager
@@ -100,6 +101,24 @@ class AuctionHistoryTest {
         repeat(2) { showAuctionHistory(plugin, player, 1) }
         verify(lang).sendInfoMessage(player, "history.header", "1", "1")
         verify(lang).sendMessage(player, "history.entry", id.toString(), "4", "Unknown item", "2026-01-01", "Sold")
+    }
+
+    @Test
+    fun shutdownCanRejectTheHistoryCallback() {
+        val plugin = mock(Main::class.java)
+        val server = mock(Server::class.java)
+        val scheduler = mock(BukkitScheduler::class.java)
+        val player = mock(Player::class.java)
+        `when`(plugin.server).thenReturn(server)
+        `when`(server.scheduler).thenReturn(scheduler)
+        `when`(player.uniqueId).thenReturn(seller)
+        doAnswer { it.getArgument<Runnable>(1).run(); null }.`when`(scheduler)
+            .runTaskAsynchronously(eq(plugin), any(Runnable::class.java))
+        doThrow(IllegalPluginAccessException("Plugin disabled")).`when`(scheduler)
+            .runTask(eq(plugin), any(Runnable::class.java))
+
+        showAuctionHistory(plugin, player, 1)
+        verify(plugin, never()).langManager
     }
 
     @Test

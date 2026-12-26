@@ -5,6 +5,7 @@ import com.hacklab.best_auction.database.AuctionItems
 import com.hacklab.best_auction.utils.ItemUtils
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.entity.Player
+import org.bukkit.plugin.IllegalPluginAccessException
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.transactions.transaction
 import java.time.LocalDateTime
@@ -42,7 +43,7 @@ internal fun showAuctionHistory(plugin: Main, player: Player, requested: Int) {
             plugin.logger.warning("Could not load auction history for $seller: ${e.message}")
             null
         }
-        scheduler.runTask(plugin, Runnable display@{
+        val display = Runnable display@{
             if (!player.isOnline) return@display
             val lang = plugin.langManager
             if (result == null) {
@@ -64,6 +65,12 @@ internal fun showAuctionHistory(plugin: Main, player: Player, requested: Int) {
                     lang.sendInfoMessage(player, "history.next", (result.page + 1).toString())
                 }
             }
-        })
+        }
+        try {
+            scheduler.runTask(plugin, display)
+        } catch (e: IllegalPluginAccessException) {
+            // Shutdown can disable the plugin while the database query is in flight.
+            if (plugin.isEnabled) throw e
+        }
     })
 }
