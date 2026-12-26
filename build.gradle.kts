@@ -70,3 +70,28 @@ tasks.processResources {
         expand(props)
     }
 }
+
+// Keep the plugin off the harness classpath so Paper loads the packaged classes.
+val smokeTest by sourceSets.creating
+dependencies {
+    add(smokeTest.implementationConfigurationName, kotlin("test-junit"))
+    add(smokeTest.implementationConfigurationName, "org.mockbukkit.mockbukkit:mockbukkit-v1.21:4.98.0")
+    add(smokeTest.implementationConfigurationName, "io.papermc.paper:paper-api:1.21.10-R0.1-SNAPSHOT")
+    // MockBukkit shares the test runner's Kotlin runtime with the plugin class loader.
+    add(smokeTest.runtimeOnlyConfigurationName, kotlin("reflect"))
+    add(smokeTest.runtimeOnlyConfigurationName, "org.xerial:sqlite-jdbc:3.44.1.0")
+}
+
+val pluginSmokeTest by tasks.registering(Test::class) {
+    group = "verification"
+    description = "Load the shaded plugin in MockBukkit and complete a sale through player commands."
+    val jar = tasks.shadowJar.flatMap { it.archiveFile }
+    inputs.file(jar)
+    testClassesDirs = smokeTest.output.classesDirs
+    classpath = smokeTest.runtimeClasspath
+    systemProperty("auction.pluginJar", jar.get().asFile.absolutePath)
+}
+
+tasks.check {
+    dependsOn(pluginSmokeTest)
+}

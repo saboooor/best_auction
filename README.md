@@ -149,6 +149,14 @@ cd best_auction
 ./gradlew shadowJar
 ```
 
+### Verify the packaged plugin
+
+Run `./gradlew check` for all checks or `./gradlew pluginSmokeTest` to test
+the shaded JAR alone. MockBukkit loads the JAR with the internal economy
+and a temporary SQLite database. Three simulated players list an item, bid,
+buy it and collect the delivery. The test verifies balances and inventory
+without starting a Minecraft server.
+
 ### Start the Development Server
 ```bash
 ./gradlew runServer
