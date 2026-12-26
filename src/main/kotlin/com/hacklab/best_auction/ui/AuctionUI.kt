@@ -255,6 +255,14 @@ class AuctionUI : Listener {
     ) : InventoryHolder {
         lateinit var contents: Inventory
         override fun getInventory(): Inventory = contents
+
+        fun canUse(player: Player, plugin: Main): Boolean {
+            if (!player.isOnline || player.openInventory.topInventory.holder !== this) return false
+            if (plugin.getCommand("auction")?.testPermissionSilent(player) == true) return true
+            player.closeInventory()
+            plugin.langManager.sendErrorMessage(player, "command.no_permission")
+            return false
+        }
     }
 
     fun openMyListingsUI(player: Player, plugin: Main, page: Int = 0) {
@@ -269,7 +277,7 @@ class AuctionUI : Listener {
         }
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     fun onInventoryClick(event: InventoryClickEvent) {
         val holder = event.view.topInventory.holder as? AuctionInventory ?: return
         event.isCancelled = true
@@ -282,7 +290,7 @@ class AuctionUI : Listener {
 
         // Inventory transitions must happen after the click event. Ignore stale clicks.
         plugin.server.scheduler.runTask(plugin, Runnable {
-            if (!player.isOnline || player.openInventory.topInventory.holder !== holder) return@Runnable
+            if (!holder.canUse(player, plugin)) return@Runnable
             when (slot) {
                 48 -> showPage(player, plugin, holder.session, holder.page - 1)
                 50 -> showPage(player, plugin, holder.session, holder.page + 1)

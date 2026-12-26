@@ -1,6 +1,9 @@
 package com.hacklab.best_auction.ui
 
+import com.hacklab.best_auction.Main
+import com.hacklab.best_auction.utils.LangManager
 import com.hacklab.best_auction.ui.AuctionUI.*
+import org.bukkit.command.PluginCommand
 import com.hacklab.best_auction.ui.AuctionUI.Companion.PaginationSession
 import com.hacklab.best_auction.ui.AuctionUI.Companion.SessionType
 import org.bukkit.entity.Player
@@ -50,6 +53,29 @@ class AuctionInventoryTest {
         verify(drag, never()).isCancelled = true
         ui.onInventoryDrag(drag)
         verify(drag).isCancelled = true
+    }
+
+    @Test
+    fun delayedClicksRequireTheSameViewAndCurrentCommandPermission() {
+        val plugin = mock(Main::class.java)
+        val command = mock(PluginCommand::class.java)
+        val messages = mock(LangManager::class.java)
+        val player = mock(Player::class.java)
+        val view = mock(InventoryView::class.java)
+        val top = mock(Inventory::class.java)
+        val holder = AuctionInventory(UUID.randomUUID(), PaginationSession(SessionType.MY_BIDS), 0, listOf(42))
+        `when`(plugin.getCommand("auction")).thenReturn(command)
+        `when`(plugin.langManager).thenReturn(messages)
+        `when`(player.isOnline).thenReturn(true)
+        `when`(player.openInventory).thenReturn(view)
+        `when`(view.topInventory).thenReturn(top)
+        `when`(top.holder).thenReturn(null, holder, holder)
+        `when`(command.testPermissionSilent(player)).thenReturn(true, false)
+        assertFalse(holder.canUse(player, plugin))
+        assertTrue(holder.canUse(player, plugin))
+        assertFalse(holder.canUse(player, plugin))
+        verify(player).closeInventory()
+        verify(messages).sendErrorMessage(player, "command.no_permission")
     }
 
     @Test
