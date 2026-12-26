@@ -57,7 +57,19 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 }
                 val fee = plugin.auctionManager.quoteFee(sender, price) ?: return true
                 val amount = try {
-                    plugin.getEconomyProvider()?.format(fee.toDouble())?.takeIf { it.isNotBlank() }
+                    val economy = plugin.getEconomyProvider()
+                    val config = plugin.config
+                    if (config.getBoolean("currency.use_vault_format", true)) {
+                        economy?.format(fee.toDouble())?.takeIf { it.isNotBlank() }
+                    } else {
+                        // Keep the quote exact even when a compact price would round the fee.
+                        val symbol = config.getString("currency.currency_symbol").orEmpty()
+                        if (symbol.isNotBlank()) "$symbol$fee" else {
+                            val currency = economy?.currencyNamePlural()?.takeIf { it.isNotBlank() }
+                                ?: config.getString("currency.fallback_currency", "gil")
+                            "$fee $currency"
+                        }
+                    }
                 } catch (_: Exception) {
                     null
                 } ?: fee.toString()

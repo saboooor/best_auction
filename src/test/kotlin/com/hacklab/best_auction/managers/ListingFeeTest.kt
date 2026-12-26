@@ -2,6 +2,7 @@ package com.hacklab.best_auction.managers
 
 import com.hacklab.best_auction.Main
 import com.hacklab.best_auction.commands.AuctionCommand
+import com.hacklab.best_auction.economy.EconomyProvider
 import com.hacklab.best_auction.utils.ItemUtils
 import com.hacklab.best_auction.utils.LangManager
 import org.bukkit.command.Command
@@ -51,6 +52,25 @@ class ListingFeeTest {
     }
 
     @Test
+    fun manualPreviewUsesTheConfiguredSymbolWithoutRounding() {
+        val plugin = mock(Main::class.java)
+        val manager = mock(AuctionManager::class.java)
+        val messages = mock(LangManager::class.java)
+        val player = mock(Player::class.java)
+        val economy = mock(EconomyProvider::class.java)
+        config.set("currency.use_vault_format", false)
+        config.set("currency.currency_symbol", "£")
+        `when`(plugin.config).thenReturn(config)
+        `when`(plugin.getEconomyProvider()).thenReturn(economy)
+        `when`(plugin.auctionManager).thenReturn(manager)
+        `when`(plugin.langManager).thenReturn(messages)
+        `when`(manager.quoteFee(player, 100000L)).thenReturn(1001L)
+        AuctionCommand(plugin).onCommand(player, mock(Command::class.java), "ah", arrayOf("fee", "100000"))
+        verify(messages).sendInfoMessage(player, "auction.fee_preview", "£1001")
+        verifyNoInteractions(economy)
+    }
+
+    @Test
     fun previewNeverCallsTheListingPath() {
         val plugin = mock(Main::class.java)
         val manager = mock(AuctionManager::class.java)
@@ -58,6 +78,7 @@ class ListingFeeTest {
         val player = mock(Player::class.java)
         `when`(plugin.auctionManager).thenReturn(manager)
         `when`(plugin.langManager).thenReturn(messages)
+        `when`(plugin.config).thenReturn(config)
         `when`(manager.quoteFee(player, 500L)).thenReturn(25L)
         AuctionCommand(plugin).onCommand(player, mock(Command::class.java), "ah", arrayOf("fee", "500"))
         verify(manager).quoteFee(player, 500L)
