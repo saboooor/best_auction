@@ -65,63 +65,48 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         val createdAt = LocalDateTime.now()
         val expiresAt = createdAt.plusHours(durationHours.toLong())
         
-        plugin.logger.info("Listing item: ${item.type.name} -> Category: ${category.name}")
-        if (item.itemMeta?.hasDisplayName() == true) {
-            plugin.logger.info("Item has custom name: ${item.itemMeta?.displayName}")
-        }
-        if (item.itemMeta?.hasEnchants() == true) {
-            plugin.logger.info("Item has enchantments: ${item.itemMeta?.enchants?.keys?.map { it.key }}")
-        }
-        
-        return transaction {
-            try {
-                val auctionId = AuctionItems.insert {
-                    it[AuctionItems.sellerUuid] = player.uniqueId.toString()
-                    it[AuctionItems.sellerName] = player.name
-                    it[AuctionItems.itemData] = ItemUtils.serializeItemStack(processedItem)
-                    it[AuctionItems.startPrice] = startPrice
-                    it[AuctionItems.buyoutPrice] = buyoutPrice
-                    it[AuctionItems.currentPrice] = startPrice
-                    it[AuctionItems.category] = category.name
-                    it[AuctionItems.listingFee] = fee
-                    it[AuctionItems.createdAt] = createdAt
-                    it[AuctionItems.expiresAt] = expiresAt
-                    it[AuctionItems.quantity] = item.amount
-                } get AuctionItems.id
-                
-                if (economy.withdrawPlayer(player, fee.toDouble())) {
-                    player.inventory.setItemInMainHand(null)
-                    player.sendMessage("§a${plugin.langManager.getMessage(player, "auction.item_listed", "${auctionId.value}")}")
-                    player.sendMessage("§7${plugin.langManager.getMessage(player, "auction.listing_fee", "${ItemUtils.formatPriceWithCurrency(fee, economy, plugin)}")}")
-                    player.sendMessage("§7${plugin.langManager.getMessage(player, "auction.expires_at", ItemUtils.formatDate(expiresAt, plugin))}")
-                    
-                    // Send cloud event
-                    val eventData = AuctionEventData.createItemListedEvent(
-                        serverId = plugin.config.getString("cloud.server_id", "default-server")!!,
-                        auctionId = auctionId.value,
-                        sellerUuid = player.uniqueId.toString(),
-                        sellerName = player.name,
-                        itemName = processedItem.itemMeta?.displayName ?: processedItem.type.name,
-                        itemType = processedItem.type.name,
-                        quantity = processedItem.amount,
-                        startPrice = startPrice,
-                        buyoutPrice = buyoutPrice,
-                        createdAt = createdAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
-                        expiresAt = expiresAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-                    )
-                    cloudEventManager.sendEvent(eventData)
-                    
-                    true
-                } else {
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.listing_fee_failed")}")
-                    false
-                }
-            } catch (e: Exception) {
-                plugin.logger.warning("Failed to list item: ${e.message}")
-                player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.listing_failed")}")
-                false
+        val listing = NewListing(
+            player.uniqueId, player.name, ItemUtils.serializeItemStack(processedItem), processedItem.amount,
+            category.name, startPrice, buyoutPrice, fee, createdAt, expiresAt
+        )
+        var charged = false
+        val auctionId = try {
+            listing.save { amount ->
+                economy.withdrawPlayer(player, amount.toDouble()).also { charged = it }
             }
+        } catch (e: Exception) {
+            // Internal balances roll back with the listing. Vault needs compensation.
+            if (charged && economy !is com.hacklab.best_auction.economy.InternalEconomy) {
+                val restored = runCatching { economy.depositPlayer(player, fee.toDouble()) }.getOrDefault(false)
+                if (!restored) plugin.logger.severe("Could not return listing fee $fee to ${player.uniqueId}")
+            }
+            plugin.logger.warning("Failed to list item: ${e.message}")
+            plugin.langManager.sendErrorMessage(player, "auction.listing_failed")
+            return false
         }
+        if (auctionId == null) {
+            plugin.langManager.sendErrorMessage(player, "auction.listing_fee_failed")
+            return false
+        }
+
+        player.inventory.setItemInMainHand(null)
+        plugin.langManager.sendSuccessMessage(player, "auction.item_listed", auctionId.toString())
+        player.sendMessage("§7${plugin.langManager.getMessage(player, "auction.listing_fee", ItemUtils.formatPriceWithCurrency(fee, economy, plugin))}")
+        player.sendMessage("§7${plugin.langManager.getMessage(player, "auction.expires_at", ItemUtils.formatDate(expiresAt, plugin))}")
+        cloudEventManager.sendEvent(AuctionEventData.createItemListedEvent(
+            serverId = plugin.config.getString("cloud.server_id", "default-server")!!,
+            auctionId = auctionId,
+            sellerUuid = listing.seller.toString(),
+            sellerName = listing.name,
+            itemName = processedItem.itemMeta?.displayName?.ifBlank { null } ?: processedItem.type.name,
+            itemType = processedItem.type.name,
+            quantity = listing.quantity,
+            startPrice = startPrice,
+            buyoutPrice = buyoutPrice,
+            createdAt = createdAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
+            expiresAt = expiresAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+        ))
+        return true
     }
     
     fun placeBid(player: Player, itemId: Int, bidAmount: Long): Boolean {
