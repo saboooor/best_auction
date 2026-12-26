@@ -193,6 +193,7 @@ general:
 
 # Cloud Integration
 cloud:
+  sync_busy: "A sync is already running. Please try again after it finishes."
   sync_starting: "Starting cloud sync..."
   sync_starting_forced: "Starting cloud sync (forced full sync)..."
   sync_completed: "Cloud sync completed: {0} auctions, {1} bids"
