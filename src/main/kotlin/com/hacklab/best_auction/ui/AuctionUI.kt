@@ -95,58 +95,58 @@ class AuctionUI : Listener {
             }
         }
         
-        private fun createAuctionDisplayItem(auctionItem: AuctionItem, player: Player, plugin: Main): ItemStack {
-            val displayItem = auctionItem.itemStack.clone()
-            val originalMeta = auctionItem.itemStack.itemMeta!!
-            val meta = displayItem.itemMeta!!
-            
-            // Official item name (generated from the Material name)
-            val officialName = displayItem.type.name.replace("_", " ").lowercase()
-                .split(" ").joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
-            
-            // Display name (use the original custom name if present, otherwise the official name)
-            val displayName = if (originalMeta.hasDisplayName()) {
-                originalMeta.displayName!!
-            } else {
-                officialName
+        private val materialNames = java.util.EnumMap<Material, String>(Material::class.java)
+
+        internal fun createAuctionDisplayItem(
+            auctionItem: AuctionItem, player: Player, plugin: Main, myBid: Boolean = false
+        ): ItemStack {
+            val display = auctionItem.itemStack.clone()
+            val meta = display.itemMeta ?: return display
+            val officialName = materialNames.getOrPut(display.type) {
+                display.type.name.lowercase().split('_').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
             }
-            
-            meta.setDisplayName("§6$displayName")
-            
-            val lore = mutableListOf<String>()
-            lore.add("§7Item name: §f$officialName")
-            if (originalMeta.hasDisplayName()) {
-                lore.add("§7Custom name: §f${originalMeta.displayName}")
-            }
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.seller")}: §f${auctionItem.sellerName}")
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.current_bid")}: §a${ItemUtils.formatPriceWithCurrency(auctionItem.currentPrice, plugin.getEconomyProvider(), plugin)}")
-            
-            if (auctionItem.buyoutPrice != null) {
-                lore.add("§7${plugin.langManager.getMessage(player, "ui.buyout_price")}: §e${ItemUtils.formatPriceWithCurrency(auctionItem.buyoutPrice, plugin.getEconomyProvider(), plugin)}")
-            }
-            
-            lore.add("§7Quantity: §f${auctionItem.quantity}")
-            lore.add("§7Expires: §f${ItemUtils.formatDate(auctionItem.expiresAt, plugin)}")
-            val timeRemaining = ItemUtils.formatTimeRemaining(auctionItem.expiresAt, plugin.langManager, player)
-            lore.add("§7${plugin.langManager.getMessage(player, "time.remaining", timeRemaining)}")
-            lore.add("")
-            // Check if this is the player's own item
-            if (auctionItem.sellerUuid == player.uniqueId) {
-                lore.add("§c${plugin.langManager.getMessage(player, "ui.click_to_cancel")}")
-                lore.add("§7${plugin.langManager.getMessage(player, "ui.cancel_warning")}")
-            } else {
-                lore.add("§e${plugin.langManager.getMessage(player, "ui.click_to_bid")}")
-                if (auctionItem.buyoutPrice != null) {
-                    lore.add("§e${plugin.langManager.getMessage(player, "ui.click_to_buyout")}")
+            val customName = if (meta.hasDisplayName()) meta.displayName else null
+            meta.setDisplayName("§6${customName ?: officialName}")
+
+            val economy = plugin.getEconomyProvider()
+            fun price(amount: Long) = ItemUtils.formatPriceWithCurrency(amount, economy, plugin)
+            fun label(key: String) = plugin.langManager.getMessage(player, key)
+            meta.lore = buildList {
+                add("§7Item name: §f$officialName")
+                if (customName != null) add("§7Custom name: §f$customName")
+                add("§7${label("ui.seller")}: §f${auctionItem.sellerName}")
+                add("§7${label("ui.current_bid")}: §a${price(auctionItem.currentPrice)}")
+                if (myBid && auctionItem.playerBidAmount != null) {
+                    add("§7${label("ui.your_bid")}: §e${price(auctionItem.playerBidAmount)}")
+                    if (auctionItem.playerBidAmount == auctionItem.currentPrice) add("§a${label("ui.winning_bid")}")
+                    else add("§c${label("ui.outbid")}")
                 }
+                auctionItem.buyoutPrice?.let { add("§7${label("ui.buyout_price")}: §e${price(it)}") }
+                add("§7Quantity: §f${auctionItem.quantity}")
+                add("§7Expires: §f${ItemUtils.formatDate(auctionItem.expiresAt, plugin)}")
+                val remaining = ItemUtils.formatTimeRemaining(auctionItem.expiresAt, plugin.langManager, player)
+                add("§7${plugin.langManager.getMessage(player, "time.remaining", remaining)}")
+                add("")
+                when {
+                    myBid -> {
+                        add("§e${label("ui.click_to_change_bid")}")
+                        add("§c${label("ui.right_click_to_cancel_bid")}")
+                        add("§7${label("ui.cancel_bid_warning")}")
+                    }
+                    auctionItem.sellerUuid == player.uniqueId -> {
+                        add("§c${label("ui.click_to_cancel")}")
+                        add("§7${label("ui.cancel_warning")}")
+                    }
+                    else -> {
+                        add("§e${label("ui.click_to_bid")}")
+                        if (auctionItem.buyoutPrice != null) add("§e${label("ui.click_to_buyout")}")
+                    }
+                }
+                add("")
+                add("§8ID: ${auctionItem.id}")
             }
-            lore.add("")
-            lore.add("§8ID: ${auctionItem.id}")
-            
-            meta.lore = lore
-            displayItem.itemMeta = meta
-            
-            return displayItem
+            display.itemMeta = meta
+            return display
         }
         
         fun openMyBidsUI(player: Player, plugin: Main, page: Int = 0) {
@@ -172,62 +172,7 @@ class AuctionUI : Listener {
         }
         
         private fun createBidDisplayItem(auctionItem: AuctionItem, player: Player, plugin: Main): ItemStack {
-            val displayItem = auctionItem.itemStack.clone()
-            val originalMeta = auctionItem.itemStack.itemMeta!!
-            val meta = displayItem.itemMeta!!
-            
-            // Official item name (generated from the Material name)
-            val officialName = displayItem.type.name.replace("_", " ").lowercase()
-                .split(" ").joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
-            
-            // Display name (use the original custom name if present, otherwise the official name)
-            val displayName = if (originalMeta.hasDisplayName()) {
-                originalMeta.displayName!!
-            } else {
-                officialName
-            }
-            
-            meta.setDisplayName("§6$displayName")
-            
-            val lore = mutableListOf<String>()
-            lore.add("§7Item name: §f$officialName")
-            if (originalMeta.hasDisplayName()) {
-                lore.add("§7Custom name: §f${originalMeta.displayName}")
-            }
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.seller")}: §f${auctionItem.sellerName}")
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.current_bid")}: §a${ItemUtils.formatPriceWithCurrency(auctionItem.currentPrice, plugin.getEconomyProvider(), plugin)}")
-            
-            // Show player's bid amount
-            if (auctionItem.playerBidAmount != null) {
-                lore.add("§7${plugin.langManager.getMessage(player, "ui.your_bid")}: §e${ItemUtils.formatPriceWithCurrency(auctionItem.playerBidAmount, plugin.getEconomyProvider(), plugin)}")
-                
-                // Show if player is winning or losing
-                if (auctionItem.playerBidAmount == auctionItem.currentPrice) {
-                    lore.add("§a${plugin.langManager.getMessage(player, "ui.winning_bid")}")
-                } else {
-                    lore.add("§c${plugin.langManager.getMessage(player, "ui.outbid")}")
-                }
-            }
-            
-            if (auctionItem.buyoutPrice != null) {
-                lore.add("§7${plugin.langManager.getMessage(player, "ui.buyout_price")}: §e${ItemUtils.formatPriceWithCurrency(auctionItem.buyoutPrice, plugin.getEconomyProvider(), plugin)}")
-            }
-            
-            lore.add("§7Quantity: §f${auctionItem.quantity}")
-            lore.add("§7Expires: §f${ItemUtils.formatDate(auctionItem.expiresAt, plugin)}")
-            val timeRemaining = ItemUtils.formatTimeRemaining(auctionItem.expiresAt, plugin.langManager, player)
-            lore.add("§7${plugin.langManager.getMessage(player, "time.remaining", timeRemaining)}")
-            lore.add("")
-            lore.add("§e${plugin.langManager.getMessage(player, "ui.click_to_change_bid")}")
-            lore.add("§c${plugin.langManager.getMessage(player, "ui.right_click_to_cancel_bid")}")
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.cancel_bid_warning")}")
-            lore.add("")
-            lore.add("§8ID: ${auctionItem.id}")
-            
-            meta.lore = lore
-            displayItem.itemMeta = meta
-            
-            return displayItem
+            return createAuctionDisplayItem(auctionItem, player, plugin, myBid = true)
         }
 
         private fun addSubPageNavigationButtons(inventory: Inventory, plugin: Main, player: Player, currentPage: Int, totalItems: Int) {
