@@ -254,7 +254,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 
                 player.sendMessage("§a${plugin.langManager.getMessage(player, "auction.bid_placed", "${ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin)}")}")
                 
-                if (displaced != null) afterBidCommitted {
+                if (displaced != null) onBidOutcome {
                     try {
                         plugin.server.getPlayer(displaced)?.let { previous ->
                             plugin.langManager.sendInfoMessage(previous, "auction.outbid_live",

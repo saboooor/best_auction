@@ -64,7 +64,7 @@ class OutbidAlertTest {
     fun alertIsSentOnceAfterCommit() {
         var alerts = 0
         transaction(db) {
-            afterBidCommitted { alerts++ }
+            onBidOutcome { alerts++ }
             assertEquals(0, alerts)
             commit()
             assertEquals(1, alerts)
@@ -76,12 +76,12 @@ class OutbidAlertTest {
     fun neitherExplicitNorExceptionalRollbackSendsAnAlert() {
         var alerts = 0
         transaction(db) {
-            afterBidCommitted { alerts++ }
+            onBidOutcome { alerts++ }
             rollback()
         }
         assertFailsWith<IllegalStateException> {
             transaction(db) {
-                afterBidCommitted { alerts++ }
+                onBidOutcome { alerts++ }
                 error("rejected bid")
             }
         }
