@@ -132,6 +132,7 @@ ui:
   click_to_buyout: "Right-click to buyout (use '/ah confirm' to confirm)"
   click_to_cancel: "Click to cancel (use '/ah confirm' to confirm)"
   confirm_cancel: "Do you really want to cancel this auction?"
+  confirm_buyout: "Buyout price is {0}. Use /ah confirm to buy this item."
   type_confirm_cancel: "Use '/ah confirm' command to execute cancellation."
   cancel_warning: "Items with bids cannot be cancelled!"
   your_bid: "Your Bid: {0}"
