@@ -19,7 +19,7 @@ internal data class NewListing(
     val expires: LocalDateTime
 ) {
     /** A rejected fee must leave neither a listing nor a charge. */
-    fun save(charge: (Long) -> Boolean): Int? {
+    fun save(stillHeld: () -> Boolean = { true }, charge: (Long) -> Boolean): Int? {
         require(data.isNotBlank()) { "Item serialization failed" }
         return transaction {
             repetitionAttempts = 1 // Do not replay external economy calls.
@@ -40,6 +40,8 @@ internal data class NewListing(
                 rollback()
                 return@transaction null
             }
+            // A provider callback can switch hotbar slots or replace the original stack.
+            check(stillHeld()) { "Listing item changed while charging the fee" }
             listing.value
         }
     }

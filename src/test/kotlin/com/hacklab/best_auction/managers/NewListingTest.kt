@@ -41,6 +41,18 @@ class NewListingTest {
     }
 
     @Test
+    fun replacingTheStackDuringWithdrawalCannotCommitAListing() {
+        var held = true
+        assertFailsWith<IllegalStateException> {
+            listing.save(stillHeld = { held }) {
+                held = false
+                true
+            }
+        }
+        transaction { assertTrue(AuctionItems.selectAll().empty()) }
+    }
+
+    @Test
     fun successChargesOnceAndStoresOriginalItem() {
         val fees = mutableListOf<Long>()
         val auctionId = listing.save { fees.add(it) }

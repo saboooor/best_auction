@@ -22,7 +22,8 @@ import java.util.*
 class AuctionManager(private val plugin: Main, private val economy: EconomyProvider, private val cloudEventManager: CloudEventManager) {
 
     fun listItem(player: Player, startPrice: Long, buyoutPrice: Long?): Boolean {
-        val item = player.inventory.itemInMainHand
+        val slot = player.inventory.heldItemSlot
+        val item = player.inventory.itemInMainHand.clone()
         
         val validation = ItemUtils.isValidForAuction(item, plugin.langManager, player)
         if (!validation.first) {
@@ -54,24 +55,22 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         val isStack = item.amount == item.maxStackSize
         val fee = ItemUtils.calculateFee(startPrice, isStack)
         
-        if (!economy.has(player, fee.toDouble())) {
-            player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.not_enough_money")}")
-            return false
-        }
-        
-        val processedItem = item.clone()
         val category = AuctionCategory.fromItemStack(item, plugin)
         val durationHours = plugin.config.getInt("auction.default_duration", 228)
         val createdAt = LocalDateTime.now()
         val expiresAt = createdAt.plusHours(durationHours.toLong())
         
         val listing = NewListing(
-            player.uniqueId, player.name, ItemUtils.serializeItemStack(processedItem), processedItem.amount,
+            player.uniqueId, player.name, ItemUtils.serializeItemStack(item), item.amount,
             category.name, startPrice, buyoutPrice, fee, createdAt, expiresAt
         )
         var charged = false
         val auctionId = try {
-            listing.save { amount ->
+            if (fee > 0 && !economy.has(player, fee.toDouble())) {
+                plugin.langManager.sendErrorMessage(player, "auction.not_enough_money")
+                return false
+            }
+            listing.save(stillHeld = { player.inventory.getItem(slot) == item }) { amount ->
                 economy.withdrawPlayer(player, amount.toDouble()).also { charged = it }
             }
         } catch (e: Exception) {
@@ -89,7 +88,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
             return false
         }
 
-        player.inventory.setItemInMainHand(null)
+        player.inventory.setItem(slot, null)
         plugin.langManager.sendSuccessMessage(player, "auction.item_listed", auctionId.toString())
         player.sendMessage("§7${plugin.langManager.getMessage(player, "auction.listing_fee", ItemUtils.formatPriceWithCurrency(fee, economy, plugin))}")
         player.sendMessage("§7${plugin.langManager.getMessage(player, "auction.expires_at", ItemUtils.formatDate(expiresAt, plugin))}")
@@ -98,8 +97,8 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
             auctionId = auctionId,
             sellerUuid = listing.seller.toString(),
             sellerName = listing.name,
-            itemName = processedItem.itemMeta?.displayName?.ifBlank { null } ?: processedItem.type.name,
-            itemType = processedItem.type.name,
+            itemName = item.itemMeta?.displayName?.ifBlank { null } ?: item.type.name,
+            itemType = item.type.name,
             quantity = listing.quantity,
             startPrice = startPrice,
             buyoutPrice = buyoutPrice,
