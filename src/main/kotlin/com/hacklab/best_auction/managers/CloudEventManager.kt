@@ -440,6 +440,7 @@ class CloudEventManager(private val plugin: Main) {
         return transaction {
             val bidsByAuction = activeSyncBids(plugin.config.getBoolean("cloud.sync.include_bids", true))
             AuctionItems.select { AuctionItems.isActive eq true }
+                .andWhere { not(AuctionItems.isSold) }
                 .orderBy(AuctionItems.createdAt)
                 .mapNotNull { auctionRow ->
                     try {
