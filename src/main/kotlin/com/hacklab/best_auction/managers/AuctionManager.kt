@@ -10,6 +10,7 @@ import com.hacklab.best_auction.database.AuctionItems
 import com.hacklab.best_auction.database.Bids
 import com.hacklab.best_auction.economy.EconomyProvider
 import com.hacklab.best_auction.utils.ItemUtils
+import com.hacklab.best_auction.utils.formatQuote
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import org.jetbrains.exposed.sql.*
@@ -258,7 +259,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                     try {
                         plugin.server.getPlayer(displaced)?.let { previous ->
                             plugin.langManager.sendInfoMessage(previous, "auction.outbid_live",
-                                itemId.toString(), economy.format(bidAmount.toDouble()))
+                                itemId.toString(), plugin.formatQuote(bidAmount))
                         }
                     } catch (e: Exception) {
                         plugin.logger.warning("Could not send outbid alert for auction $itemId: ${e.message}")
