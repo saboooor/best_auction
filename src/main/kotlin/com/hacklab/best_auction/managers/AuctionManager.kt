@@ -21,6 +21,8 @@ import java.util.*
 
 class AuctionManager(private val plugin: Main, private val economy: EconomyProvider, private val cloudEventManager: CloudEventManager) {
 
+    internal fun populatedCategories(): Set<String> = transaction { activeCategories() }
+
     fun listItem(player: Player, startPrice: Long, buyoutPrice: Long?): Boolean {
         val item = player.inventory.itemInMainHand
         
@@ -32,7 +34,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         
         // Check player listing limit
         val maxListings = plugin.config.getInt("auction.max_player_listings", 7)
-        val currentListings = getPlayerListings(player.uniqueId).size
+        val currentListings = activeListingCount(player.uniqueId)
         if (currentListings >= maxListings) {
             player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.max_listings_reached", "$maxListings")}") 
             return false
