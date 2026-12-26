@@ -14,7 +14,7 @@ A fully featured auction house plugin for Minecraft Paper/Spigot servers. It pro
 - 📬 **Mail System** - Automatic delivery of items and refunds
 - 🌐 **English Interface** - English messages and language resources
 - 🔍 **Simple Categories** - Six intuitive categories (All, Blocks, Food, Weapons & Equipment, Enchantments, and Others)
-- 🔍 **Advanced Search** - Keyword search
+- 🔍 **Advanced Search** - Find items by name, enchantment (`enchant:fire aspect`), or original lore (`lore:treasure`)
 - ⏰ **Time Remaining** - Real-time display of auction end times
 - ⚙️ **Advanced Configuration** - Fine control over fees, duration, currency display, and more
 - 📊 **K/M/B Notation** - Readable display of large amounts

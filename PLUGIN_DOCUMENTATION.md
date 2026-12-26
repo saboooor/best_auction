@@ -138,7 +138,15 @@ debug:
 ```
 /ah search diamond   # Keyword search
 /ah search enchant   # Partial-match search
+/ah search enchant:fire aspect   # Equipment or enchanted books
+/ah search lore:ancient ruins    # Text on an original lore line
 ```
+
+The same filters work in the Java and Bedrock search fields. Search ignores
+capitalization and treats spaces and underscores alike. Use an enchantment
+key such as `enchant:minecraft:fire_aspect` to include the namespace. Lore
+search excludes the auction price, seller and other details added by the UI.
+Ordinary searches still check only the item type and custom name.
 
 ### 5. Mailbox
 
