@@ -205,8 +205,24 @@ debug:
 
 ## 🛡️ Permissions
 
+By default everyone can run `/auction` and `/ah`. To limit these commands
+and their subcommands, set the following in `config.yml` and restart the server.
+
+```yaml
+permissions:
+  require_permission: true
+  base_permission: "bestauction.use"
+```
+
+Grant the chosen node to players who should have access. Administrators
+with `auction.admin` keep access. A missing, blank or invalid node falls back
+to `bestauction.use`. The older `auction.use` node is granted to everyone by
+default. The separate economy shortcuts, such as `/balance` and `/pay`,
+keep their own behavior. Open bid and mail forms check access again when
+you submit a bid or collect an item.
+
 ### Basic Permissions
-- `bestauction.use` - Basic usage permission
+- `bestauction.use` - Default access node when permission checks are enabled
 - `auction.admin` - Administrator permission (such as the testdata command)
 
 ### Permission Configuration Example (LuckPerms)
