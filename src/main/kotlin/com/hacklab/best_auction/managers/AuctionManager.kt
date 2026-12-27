@@ -180,54 +180,30 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 }
                 withdrawn = amountToPay
             } else {
-                if (!economy.has(player, bidAmount.toDouble())) {
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.not_enough_money")}")
+                var error = "auction.withdraw_failed"
+                val funded = replaceBid(itemId, player.uniqueId.toString(), player.name, bidAmount,
+                    restore = { restoreBidBalance(player, itemId, it) }
+                ) { difference ->
+                    try {
+                        if (economy.has(player, difference.toDouble())) {
+                            economy.withdrawPlayer(player, difference.toDouble())
+                        } else {
+                            error = "auction.bid_insufficient_funds"
+                            false
+                        }
+                    } catch (e: Exception) {
+                        // The provider may have taken the money before disconnecting.
+                        plugin.logger.severe("Check bid withdrawal of $difference for ${player.uniqueId} on auction $itemId: ${e.message}")
+                        error = "auction.bid_payment_uncertain"
+                        false
+                    }
+                }
+                if (!funded) {
+                    plugin.langManager.sendErrorMessage(player, error)
                     return@transaction false
                 }
-                // Remove any existing bid from this player first
-                val existingBid = Bids.select { 
-                    (Bids.auctionItem eq itemId) and 
-                    (Bids.bidderUuid eq player.uniqueId.toString())
-                }.orderBy(Bids.createdAt to SortOrder.DESC).firstOrNull()
-                
-                if (existingBid != null) {
-                    val oldBidAmount = existingBid[Bids.bidAmount]
-                    // Delete old bid
-                    Bids.deleteWhere { 
-                        (Bids.auctionItem eq itemId) and 
-                        (Bids.bidderUuid eq player.uniqueId.toString())
-                    }
-                    // Refund old bid amount
-                    if (economy.hasAccount(player)) {
-                        economy.depositPlayer(player, oldBidAmount.toDouble())
-                    }
-                    plugin.logger.info("Removed existing bid of $oldBidAmount from player ${player.name} on auction $itemId")
-                }
-                
-                // Add new bid
-                Bids.insert {
-                    it[Bids.auctionItem] = itemId
-                    it[Bids.bidderUuid] = player.uniqueId.toString()
-                    it[Bids.bidderName] = player.name
-                    it[Bids.bidAmount] = bidAmount
-                }
-                
-                // Withdraw new bid amount
-                if (!economy.withdrawPlayer(player, bidAmount.toDouble())) {
-                    // If withdrawal fails, remove the bid we just added
-                    Bids.deleteWhere { 
-                        (Bids.auctionItem eq itemId) and 
-                        (Bids.bidderUuid eq player.uniqueId.toString())
-                    }
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.withdraw_failed")}")
-                    return@transaction false
-                }
-                
-                AuctionItems.update({ AuctionItems.id eq itemId }) {
-                    it[AuctionItems.currentPrice] = bidAmount
-                }
-                
-                player.sendMessage("§a${plugin.langManager.getMessage(player, "auction.bid_placed", "${ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin)}")}")
+
+                val formattedBid = ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin)
                 
                 // Send cloud event for bid
                 val eventData = AuctionEventData.createBidPlacedEvent(
@@ -238,7 +214,14 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                     bidAmount = bidAmount,
                     previousPrice = currentPrice
                 )
-                cloudEventManager.sendEvent(eventData)
+                onBidOutcome {
+                    try {
+                        plugin.langManager.sendSuccessMessage(player, "auction.bid_placed", formattedBid)
+                        cloudEventManager.sendEvent(eventData)
+                    } catch (e: Exception) {
+                        plugin.logger.warning("Bid $itemId committed but notification failed: ${e.message}")
+                    }
+                }
             }
             
             true
@@ -553,8 +536,8 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     }
     
     fun cancelPlayerBid(player: Player, auctionId: Int): Boolean {
-        return transaction {
-            try {
+        val bidAmount = try {
+            transaction {
                 // Check if the auction exists and is still active
                 val auctionItem = AuctionItems.select { 
                     AuctionItems.id eq auctionId and 
@@ -565,78 +548,49 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 
                 if (auctionItem == null) {
                     player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.item_not_found")}")
-                    return@transaction false
+                    return@transaction null
                 }
                 
-                // Check if player has a bid on this auction
-                val playerBid = Bids.select { 
-                    (Bids.auctionItem eq auctionId) and 
-                    (Bids.bidderUuid eq player.uniqueId.toString())
-                }.orderBy(Bids.createdAt to SortOrder.DESC).firstOrNull()
-                
-                if (playerBid == null) {
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.no_bid_found")}")
-                    return@transaction false
+                val amount = refundBid(auctionItem, player.uniqueId.toString(),
+                    restore = { restoreBidBalance(player, auctionId, -it) }
+                ) {
+                    economy.depositPlayer(player, it.toDouble())
                 }
-                
-                val bidAmount = playerBid[Bids.bidAmount]
-                
-                // Check if this player has the highest bid
-                val highestBid = Bids.select { Bids.auctionItem eq auctionId }
-                    .orderBy(Bids.bidAmount to SortOrder.DESC, Bids.createdAt to SortOrder.DESC)
-                    .firstOrNull()
-                
-                if (highestBid != null && highestBid[Bids.bidderUuid] == player.uniqueId.toString()) {
-                    // Player has the highest bid, need to find the second highest
-                    val secondHighestBid = Bids.select { 
-                        (Bids.auctionItem eq auctionId) and 
-                        not(Bids.bidderUuid eq player.uniqueId.toString())
-                    }.orderBy(Bids.bidAmount to SortOrder.DESC, Bids.createdAt to SortOrder.DESC)
-                        .firstOrNull()
-                    
-                    if (secondHighestBid != null) {
-                        // Update auction with second highest bid
-                        AuctionItems.update({ AuctionItems.id eq auctionId }) {
-                            it[AuctionItems.currentPrice] = secondHighestBid[Bids.bidAmount]
-                        }
-                    } else {
-                        // No other bids, revert to starting price
-                        AuctionItems.update({ AuctionItems.id eq auctionId }) {
-                            it[AuctionItems.currentPrice] = auctionItem[AuctionItems.startPrice]
-                        }
-                    }
-                }
-                
-                // Remove player's bid
-                Bids.deleteWhere { (Bids.auctionItem eq auctionId) and (Bids.bidderUuid eq player.uniqueId.toString()) }
-                
-                // Refund the bid amount
-                if (economy.hasAccount(player)) {
-                    economy.depositPlayer(player, bidAmount.toDouble())
-                }
-                
-                player.sendMessage("§a${plugin.langManager.getMessage(player, "auction.bid_cancelled_success", "${ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin)}")}")
-                plugin.logger.info("Player ${player.name} cancelled bid of $bidAmount on auction $auctionId")
-                
-                // Send cloud event for bid cancellation
-                val eventData = AuctionEventData.createBidCancelledEvent(
-                    serverId = plugin.config.getString("cloud.server_id", "default-server")!!,
-                    auctionId = auctionId,
-                    bidderUuid = player.uniqueId.toString(),
-                    bidderName = player.name,
-                    refundAmount = bidAmount
-                )
-                cloudEventManager.sendEvent(eventData)
-                
-                true
-            } catch (e: Exception) {
-                plugin.logger.warning("Failed to cancel player bid: ${e.message}")
-                player.sendMessage("§c${plugin.langManager.getMessage(player, "general.unknown_error")}")
-                false
+                if (amount == null) plugin.langManager.sendErrorMessage(player, "auction.no_bid_found")
+                amount
             }
-        }
+        } catch (e: Exception) {
+            plugin.logger.warning("Failed to cancel player bid: ${e.message}")
+            plugin.langManager.sendErrorMessage(player, "general.unknown_error")
+            return false
+        } ?: return false
+
+        plugin.langManager.sendSuccessMessage(player, "auction.bid_cancelled_success",
+            ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin))
+        cloudEventManager.sendEvent(AuctionEventData.createBidCancelledEvent(
+            serverId = plugin.config.getString("cloud.server_id", "default-server")!!,
+            auctionId = auctionId,
+            bidderUuid = player.uniqueId.toString(),
+            bidderName = player.name,
+            refundAmount = bidAmount
+        ))
+        return true
     }
-    
+
+    private fun restoreBidBalance(player: Player, id: Int, delta: Long) {
+        // Internal balances are already part of the rolled-back SQLite transaction.
+        if (economy is com.hacklab.best_auction.economy.InternalEconomy) return
+        val restored = try {
+            if (delta > 0) economy.depositPlayer(player, delta.toDouble())
+            else economy.withdrawPlayer(player, -delta.toDouble())
+        } catch (_: Exception) {
+            false
+        }
+        if (!restored) plugin.logger.severe(
+            "Check balance adjustment of $delta for ${player.uniqueId} after auction $id rolled back"
+        )
+    }
+
     fun getAuctionInfo(auctionId: Int, playerUuid: UUID? = null): AuctionItem? {
         return transaction {
             try {
