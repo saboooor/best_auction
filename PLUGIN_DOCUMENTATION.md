@@ -140,6 +140,11 @@ shows only the original listing date, item, quantity, ID and outcome.
 - ✓ Highest bidder (green)
 - ✗ You have been outbid (red)
 
+When someone places a higher bid, the previous highest bidder receives
+the new price and auction ID if online. The existing bid stays in place
+until it is raised, cancelled or settled. Set `auction.notify_on_outbid`
+to `false` in `config.yml` to turn off these alerts.
+
 ### 4. Search
 
 ```

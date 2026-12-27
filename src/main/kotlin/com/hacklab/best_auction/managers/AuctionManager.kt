@@ -10,6 +10,7 @@ import com.hacklab.best_auction.database.Bids
 import com.hacklab.best_auction.economy.EconomyProvider
 import com.hacklab.best_auction.economy.InternalEconomy
 import com.hacklab.best_auction.utils.ItemUtils
+import com.hacklab.best_auction.utils.formatQuote
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import org.jetbrains.exposed.sql.*
@@ -139,6 +140,9 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
             }
             
             val isBuyout = buyoutPrice != null && bidAmount >= buyoutPrice
+            val displaced = if (!isBuyout && currentPrice > auctionItem[AuctionItems.startPrice] &&
+                plugin.config.getBoolean("auction.notify_on_outbid", true)
+            ) previousLeader(itemId, currentPrice, player.uniqueId) else null
             
             if (isBuyout) {
                 // Check if buyer has an existing bid on this item
@@ -191,6 +195,17 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
 
                 val formattedBid = ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin)
                 
+                if (displaced != null) onBidOutcome {
+                    try {
+                        plugin.server.getPlayer(displaced)?.let { previous ->
+                            plugin.langManager.sendInfoMessage(previous, "auction.outbid_live",
+                                itemId.toString(), plugin.formatQuote(bidAmount))
+                        }
+                    } catch (e: Exception) {
+                        plugin.logger.warning("Could not send outbid alert for auction $itemId: ${e.message}")
+                    }
+                }
+
                 // Send cloud event for bid
                 val eventData = AuctionEventData.createBidPlacedEvent(
                     serverId = plugin.config.getString("cloud.server_id", "default-server")!!,
