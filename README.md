@@ -58,6 +58,11 @@ Language follows the client locale, falling back to the server default when unav
 /ah mail                     # Open your mailbox
 ```
 
+Prices and bids use whole currency units. You can enter `1,500`, `1.5k`, `2M`, or
+`0.1B`. The maximum is 9,007,199,254,740,991 so the economy provider can
+represent each unit exactly. The highest starting price is 9,007,199,254,740,990
+so there is room for one higher bid. A buyout must exceed the starting price.
+
 ### Configuration Example
 ```yaml
 # config.yml

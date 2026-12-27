@@ -36,8 +36,12 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                     return true
                 }
                 
+                if (price >= ItemUtils.MAX_AMOUNT) {
+                    plugin.langManager.sendErrorMessage(sender, "auction.start_too_high", (ItemUtils.MAX_AMOUNT - 1).toString())
+                    return true
+                }
                 val buyoutPrice = args.getOrNull(2)?.let { ItemUtils.parseAmount(it) }
-                if (buyoutPrice != null && buyoutPrice <= price) {
+                if (args.size > 2 && (buyoutPrice == null || buyoutPrice <= price)) {
                     plugin.langManager.sendErrorMessage(sender, "auction.invalid_buyout")
                     return true
                 }

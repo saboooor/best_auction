@@ -20,6 +20,7 @@ command:
 
 # Auction System
 auction:
+  start_too_high: "Use a starting price of {0} or less so someone can bid."
   invalid_price: "Invalid price! Must be a positive number."
   invalid_buyout: "Buyout price must be higher than starting price!"
   no_item_in_hand: "You must hold an item to list it for auction!"
