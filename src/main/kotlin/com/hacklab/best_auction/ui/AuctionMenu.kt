@@ -58,10 +58,9 @@ object AuctionMenu {
 
     fun open(player: Player, plugin: Main) {
         fun message(key: String) = plugin.langManager.getMessage(player, key)
-        val activeListings = plugin.auctionManager.getActiveListings()
-        val populatedCategories = activeListings.map { it.category }.toSet()
+        val populatedCategories = plugin.auctionManager.populatedCategories()
         val categories = AuctionCategory.values().filter { category ->
-            if (category == AuctionCategory.ALL) activeListings.isNotEmpty()
+            if (category == AuctionCategory.ALL) populatedCategories.isNotEmpty()
             else AuctionCategory.categoryDbNames[category].orEmpty().any { it in populatedCategories }
         }.map { category ->
             Entry(AuctionUI.getCategoryDisplayName(category, plugin, player), categoryIcon(category)) {
