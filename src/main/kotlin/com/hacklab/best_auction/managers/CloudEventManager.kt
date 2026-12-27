@@ -26,16 +26,14 @@ class CloudEventManager(private val plugin: Main) {
     private val httpClient: HttpClient
     private val eventQueue = ConcurrentLinkedQueue<AuctionEventData>()
     private var isProcessing = false
-    private var isTokenValid = false
-    private var lastTokenValidation = 0L
+    private val token = CloudToken(plugin.config)
+    private val hasValidToken get() = token.validated != null
     
     private val isEnabled: Boolean
         get() = plugin.config.getBoolean("cloud.enabled", false)
     
     private val baseUrl: String
         get() = plugin.config.getString("cloud.base_url", "")!!
-    
-    private var apiToken: String = plugin.config.getString("cloud.api_token", "")!!
     
     private val eventsEndpoint: String
         get() = "$baseUrl/api/events"
@@ -62,7 +60,7 @@ class CloudEventManager(private val plugin: Main) {
         plugin.logger.info("[CloudEvent] Initializing Cloud Event Manager")
         plugin.logger.info("[CloudEvent] Cloud enabled: $isEnabled")
         plugin.logger.info("[CloudEvent] Base URL: $baseUrl")
-        plugin.logger.info("[CloudEvent] API Token configured: ${apiToken.isNotBlank()}")
+        plugin.logger.info("[CloudEvent] API Token configured: ${token.configured()}")
         
         httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofMillis(timeout))
@@ -103,16 +101,16 @@ class CloudEventManager(private val plugin: Main) {
             return
         }
         
-        if (apiToken.isBlank()) {
+        if (!token.configured()) {
             plugin.logger.warning("[CloudEvent] Cloud API token not configured (cloud.api_token is empty)")
             return
         }
         
         plugin.logger.info("[CloudEvent] Using base URL: $baseUrl")
         plugin.logger.info("[CloudEvent] Events endpoint: $eventsEndpoint")
-        plugin.logger.info("[CloudEvent] Token validation status: $isTokenValid")
+        plugin.logger.info("[CloudEvent] Token validation status: $hasValidToken")
         
-        if (!isTokenValid) {
+        if (!hasValidToken) {
             plugin.logger.warning("[CloudEvent] Cloud API token is not valid, skipping event: ${eventData.eventType}")
             return
         }
@@ -199,6 +197,7 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     private fun sendEventHttp(eventData: AuctionEventData): CompletableFuture<Boolean> {
+        val apiToken = token.validated ?: return CompletableFuture.completedFuture(false)
         return try {
             val requestBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(eventsEndpoint))
@@ -245,58 +244,55 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun validateToken(): CompletableFuture<Boolean> {
-        if (!isEnabled || apiToken.isBlank()) {
-            isTokenValid = false
-            return CompletableFuture.completedFuture(false)
+        return validateToken(token.begin())
+    }
+
+    internal fun validateForCommand(reply: (Boolean) -> Unit) {
+        val request = token.begin()
+        val scheduler = plugin.server.scheduler
+        validateToken(request).thenAccept { valid ->
+            if (plugin.isEnabled) scheduler.runTask(plugin, Runnable {
+                // A second rotation may have arrived between HTTP completion and this tick.
+                if (token.isCurrent(request)) reply(valid)
+            })
         }
-        
-        plugin.logger.info("Validating cloud API token...")
-        
+    }
+
+    private fun validateToken(validation: CloudToken.Validation): CompletableFuture<Boolean> {
+        if (!isEnabled || validation.value.isBlank()) {
+            return CompletableFuture.completedFuture(token.complete(validation, false))
+        }
         return try {
             val request = HttpRequest.newBuilder()
                 .uri(URI.create(validateEndpoint))
-                .header("Authorization", "Bearer $apiToken")
+                .header("Authorization", "Bearer ${validation.value}")
                 .header("User-Agent", "BestAuction-Plugin/1.0")
                 .timeout(Duration.ofMillis(timeout))
                 .POST(HttpRequest.BodyPublishers.noBody())
                 .build()
-            
-            httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                .thenApply { response ->
-                    val statusCode = response.statusCode()
-                    val success = statusCode in 200..299
-                    
-                    if (success) {
-                        plugin.logger.info("Cloud API token validation successful")
-                        isTokenValid = true
-                        lastTokenValidation = System.currentTimeMillis()
-                    } else {
-                        plugin.logger.warning("Cloud API token validation failed: HTTP $statusCode")
-                        plugin.logger.warning("Response: ${response.body()}")
-                        isTokenValid = false
+
+            httpClient.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                .handle { response, error ->
+                    val valid = error == null && response.statusCode() in 200..299
+                    if (!valid) {
+                        val reason = error?.javaClass?.simpleName ?: "HTTP ${response.statusCode()}"
+                        plugin.logger.warning("Cloud API token validation failed: $reason")
                     }
-                    
-                    success
-                }
-                .exceptionally { throwable ->
-                    plugin.logger.warning("Cloud API token validation error: ${throwable.message}")
-                    isTokenValid = false
-                    false
+                    token.complete(validation, valid)
                 }
         } catch (e: Exception) {
-            plugin.logger.warning("Failed to validate cloud API token: ${e.message}")
-            isTokenValid = false
-            CompletableFuture.completedFuture(false)
+            plugin.logger.warning("Could not validate cloud API token: ${e.javaClass.simpleName}")
+            CompletableFuture.completedFuture(token.complete(validation, false))
         }
     }
-    
+
     private fun startTokenRevalidationTimer(intervalMinutes: Int) {
         object : BukkitRunnable() {
             override fun run() {
                 val now = System.currentTimeMillis()
                 val intervalMs = intervalMinutes * 60 * 1000L
                 
-                if (now - lastTokenValidation > intervalMs) {
+                if (now - token.lastSuccess > intervalMs) {
                     validateToken()
                 }
             }
@@ -307,12 +303,12 @@ class CloudEventManager(private val plugin: Main) {
     
     fun isCloudEnabled(): Boolean = isEnabled
     
-    fun isTokenValid(): Boolean = isTokenValid
+    fun isTokenValid(): Boolean = hasValidToken
     
     fun forceTokenValidation(): CompletableFuture<Boolean> = validateToken()
     
     fun performInitialSync(): CompletableFuture<SyncResult> {
-        if (!isEnabled || !isTokenValid) {
+        if (!isEnabled || !hasValidToken) {
             plugin.logger.warning("Cannot perform initial sync: cloud not enabled or token invalid")
             return CompletableFuture.completedFuture(SyncResult(false, 0, 0, "Cloud not enabled or token invalid"))
         }
@@ -366,7 +362,7 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun performManualSync(forceFullSync: Boolean = false): CompletableFuture<SyncResult> {
-        if (!isEnabled || !isTokenValid) {
+        if (!isEnabled || !hasValidToken) {
             return CompletableFuture.completedFuture(SyncResult(false, 0, 0, "Cloud not enabled or token invalid"))
         }
         
@@ -411,6 +407,7 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     private fun sendBatchSync(request: BatchSyncRequest): Boolean {
+        val apiToken = token.validated ?: return false
         return try {
             val httpRequest = HttpRequest.newBuilder()
                 .uri(URI.create(syncEndpoint))
@@ -523,9 +520,7 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun updateToken(newToken: String) {
-        apiToken = newToken
-        isTokenValid = false
-        lastTokenValidation = 0L
+        token.replace(newToken)
         plugin.logger.info("Cloud API token updated. Revalidation required.")
     }
 }
