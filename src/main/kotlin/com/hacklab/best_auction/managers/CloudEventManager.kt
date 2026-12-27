@@ -18,13 +18,13 @@ import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 
 class CloudEventManager(private val plugin: Main) {
     
     private val httpClient: HttpClient
-    private val eventQueue = ConcurrentLinkedQueue<AuctionEventData>()
+    private val eventQueue: EventDelivery<AuctionEventData>
+    @Volatile
     private var isProcessing = false
     private val token = CloudToken(plugin.config)
     private val hasValidToken get() = token.validated != null
@@ -78,9 +78,13 @@ class CloudEventManager(private val plugin: Main) {
             }
         }
         
-        // Start background event processor
-        startEventProcessor()
+        eventQueue = EventDelivery(
+            retryAttempts, CompletableFuture.delayedExecutor(retryDelay, TimeUnit.MILLISECONDS),
+            ::sendEventHttp, { plugin.logger.warning("Cloud delivery failed for ${it.eventType} on auction ${it.auctionId}") }
+        )
         
+        isProcessing = true
+
         // Start token revalidation timer if enabled
         val revalidateInterval = plugin.config.getInt("cloud.auth.revalidate_interval", 60)
         if (isEnabled && revalidateInterval > 0) {
@@ -89,13 +93,8 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun sendEvent(eventData: AuctionEventData) {
-        plugin.logger.info("[CloudEvent] Attempting to send event: ${eventData.eventType} for auction ${eventData.auctionId}")
-        
-        if (!isEnabled) {
-            plugin.logger.info("[CloudEvent] Cloud integration is disabled in config")
-            return
-        }
-        
+        if (!isProcessing || !isEnabled) return
+
         if (baseUrl.isBlank()) {
             plugin.logger.warning("[CloudEvent] Cloud base URL not configured (cloud.base_url is empty)")
             return
@@ -131,71 +130,8 @@ class CloudEventManager(private val plugin: Main) {
         
         // Add to queue for background processing
         eventQueue.offer(eventData)
-        plugin.logger.info("[CloudEvent] Queued cloud event: ${eventData.eventType} for auction ${eventData.auctionId}, queue size: ${eventQueue.size}")
     }
-    
-    private fun startEventProcessor() {
-        object : BukkitRunnable() {
-            override fun run() {
-                processEventQueue()
-            }
-        }.runTaskTimerAsynchronously(plugin, 20L, 20L) // Run every second
-    }
-    
-    private fun processEventQueue() {
-        if (isProcessing || eventQueue.isEmpty()) {
-            return
-        }
-        
-        isProcessing = true
-        
-        try {
-            val event = eventQueue.poll()
-            if (event != null) {
-                sendEventWithRetry(event, 0)
-                    .whenComplete { success, throwable ->
-                        isProcessing = false
-                        if (success) {
-                            plugin.logger.info("[CloudEvent] Successfully sent event: ${event.eventType}")
-                        } else {
-                            plugin.logger.warning("[CloudEvent] Failed to send event after all retries: ${event.eventType}")
-                            if (throwable != null) {
-                                plugin.logger.warning("Error: ${throwable.message}")
-                            }
-                        }
-                    }
-            } else {
-                isProcessing = false
-            }
-        } catch (e: Exception) {
-            isProcessing = false
-            plugin.logger.warning("Error processing event queue: ${e.message}")
-        }
-    }
-    
-    private fun sendEventWithRetry(eventData: AuctionEventData, attempt: Int): CompletableFuture<Boolean> {
-        return sendEventHttp(eventData)
-            .thenCompose { success ->
-                if (success || attempt >= retryAttempts) {
-                    CompletableFuture.completedFuture(success)
-                } else {
-                    // Wait before retry
-                    CompletableFuture.delayedExecutor(retryDelay, TimeUnit.MILLISECONDS)
-                        .execute { }
-                    
-                    plugin.logger.fine("Retrying cloud event (attempt ${attempt + 1}/${retryAttempts}): ${eventData.eventType}")
-                    sendEventWithRetry(eventData, attempt + 1)
-                }
-            }
-            .exceptionally { throwable ->
-                plugin.logger.warning("HTTP request failed: ${throwable.message}")
-                if (attempt < retryAttempts) {
-                    plugin.logger.fine("Will retry cloud event (attempt ${attempt + 1}/${retryAttempts}): ${eventData.eventType}")
-                }
-                false
-            }
-    }
-    
+
     private fun sendEventHttp(eventData: AuctionEventData): CompletableFuture<Boolean> {
         val apiToken = token.validated ?: return CompletableFuture.completedFuture(false)
         return try {
@@ -210,7 +146,6 @@ class CloudEventManager(private val plugin: Main) {
             val request = requestBuilder.build()
             
             plugin.logger.info("[CloudEvent] Sending HTTP request to: $eventsEndpoint")
-            plugin.logger.info("[CloudEvent] Request body: ${eventData.toJson()}")
             
             httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                 .thenApply { response ->
@@ -231,18 +166,11 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun shutdown() {
-        // Process remaining events in queue before shutdown
-        val remainingEvents = mutableListOf<AuctionEventData>()
-        while (eventQueue.isNotEmpty()) {
-            eventQueue.poll()?.let { remainingEvents.add(it) }
-        }
-        
-        if (remainingEvents.isNotEmpty()) {
-            plugin.logger.info("Processing ${remainingEvents.size} remaining cloud events before shutdown...")
-            // Note: In a real shutdown, you might want to wait for these to complete
-        }
+        isProcessing = false
+        val pending = eventQueue.close(1000)
+        if (pending > 0) plugin.logger.warning("$pending cloud events still pending at shutdown")
     }
-    
+
     fun validateToken(): CompletableFuture<Boolean> {
         return validateToken(token.begin())
     }
