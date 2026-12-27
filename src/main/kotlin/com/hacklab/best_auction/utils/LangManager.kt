@@ -9,6 +9,7 @@ import java.text.MessageFormat
 
 class LangManager(private val plugin: Main) {
     
+    private val wordApostrophe = Regex("""(?<=[\p{L}0-9}])'(?=\p{L})""")
     private val languages = mutableMapOf<String, YamlConfiguration>()
     private var defaultLanguage = "en"
     
@@ -64,6 +65,11 @@ class LangManager(private val plugin: Main) {
     }
     
     fun getMessage(lang: String, key: String, vararg args: Any): String {
+        // Kotlin selects this overload for getMessage("some.key", "string argument").
+        // A known message path in the first position is a key, not a language code.
+        if (lang !in languages && languages[defaultLanguage]?.isString(lang) == true) {
+            return getMessage(defaultLanguage, lang, key, *args)
+        }
         val config = languages[lang] ?: languages[defaultLanguage]
         
         val message = config?.getString(key) ?: run {
@@ -81,7 +87,8 @@ class LangManager(private val plugin: Main) {
         
         return if (args.isNotEmpty()) {
             try {
-                MessageFormat.format(message, *args)
+                // Keep contractions and possessives literal, including in existing language files.
+                MessageFormat.format(message.replace(wordApostrophe, "''"), *args)
             } catch (e: Exception) {
                 plugin.logger.warning("Failed to format message: $key - ${e.message}")
                 message
