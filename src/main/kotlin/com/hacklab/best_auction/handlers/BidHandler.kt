@@ -7,63 +7,76 @@ import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.player.AsyncPlayerChatEvent
-import java.util.*
+import org.bukkit.event.player.PlayerQuitEvent
+import java.time.Duration
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 class BidHandler(private val plugin: Main) : Listener {
     
     private val activeBids = ConcurrentHashMap<UUID, BidSession>()
-    private val activeBuyouts = ConcurrentHashMap<UUID, BuyoutSession>()
-    private val activeCancellations = ConcurrentHashMap<UUID, CancellationSession>()
-    
+    private val confirmations = Confirmations()
+
     data class BidSession(val itemId: Int, val currentPrice: Long)
-    data class BuyoutSession(val itemId: Int, val buyoutPrice: Long)
-    data class CancellationSession(val auctionId: Int)
-    
+    sealed interface Action
+    data class BuyoutSession(val itemId: Int, val buyoutPrice: Long) : Action
+    data class CancellationSession(val auctionId: Int) : Action
+
+    internal class Confirmations(private val now: () -> Long = System::nanoTime) {
+        private data class Pending(val action: Action, val started: Long)
+
+        private val pending = ConcurrentHashMap<UUID, Pending>()
+        private val lifetime = Duration.ofMinutes(5).toNanos()
+
+        fun start(player: UUID, action: Action) {
+            pending[player] = Pending(action, now())
+        }
+
+        fun take(player: UUID): Action? {
+            val session = pending.remove(player) ?: return null
+            return session.action.takeIf { now() - session.started < lifetime }
+        }
+
+        fun clear(player: UUID) {
+            pending.remove(player)
+        }
+    }
+
     fun startBid(player: Player, itemId: Int, currentPrice: Long) {
+        confirmations.clear(player.uniqueId)
         activeBids[player.uniqueId] = BidSession(itemId, currentPrice)
     }
-    
+
     fun startBuyout(player: Player, itemId: Int, buyoutPrice: Long) {
-        activeBuyouts[player.uniqueId] = BuyoutSession(itemId, buyoutPrice)
+        activeBids.remove(player.uniqueId)
+        confirmations.start(player.uniqueId, BuyoutSession(itemId, buyoutPrice))
     }
-    
+
     fun startCancellation(player: Player, auctionId: Int) {
-        activeCancellations[player.uniqueId] = CancellationSession(auctionId)
+        activeBids.remove(player.uniqueId)
+        confirmations.start(player.uniqueId, CancellationSession(auctionId))
     }
-    
+
+    internal fun clearPending(player: Player) {
+        confirmations.clear(player.uniqueId)
+        activeBids.remove(player.uniqueId)
+    }
+
+    @EventHandler
+    fun onPlayerQuit(event: PlayerQuitEvent) = clearPending(event.player)
+
     fun handleConfirmCommand(sender: CommandSender) {
         if (sender !is Player) {
-            sender.sendMessage("§cThis command can only be used by players!")
+            sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
             return
         }
-        
-        val player = sender
-        plugin.logger.info("Confirm command received from ${player.name}")
-        
-        when {
-            activeCancellations.containsKey(player.uniqueId) -> {
-                val session = activeCancellations.remove(player.uniqueId)!!
-                plugin.logger.info("Processing cancellation confirmation for ${player.name}, auctionId: ${session.auctionId}")
-                plugin.server.scheduler.runTask(plugin, Runnable {
-                    val result = plugin.auctionManager.cancelAuction(player, session.auctionId)
-                    plugin.logger.info("cancelAuction result for ${player.name}: $result")
-                })
-            }
-            activeBuyouts.containsKey(player.uniqueId) -> {
-                val session = activeBuyouts.remove(player.uniqueId)!!
-                plugin.logger.info("Processing buyout confirmation for ${player.name}, itemId: ${session.itemId}")
-                plugin.server.scheduler.runTask(plugin, Runnable {
-                    plugin.auctionManager.placeBid(player, session.itemId, session.buyoutPrice)
-                })
-            }
-            else -> {
-                plugin.logger.info("No pending confirmation for ${player.name}")
-                player.sendMessage("§c${plugin.langManager.getMessage(player, "general.no_pending_confirmation")}")
-            }
+        when (val action = confirmations.take(sender.uniqueId)) {
+            is CancellationSession -> plugin.auctionManager.cancelAuction(sender, action.auctionId)
+            is BuyoutSession -> plugin.auctionManager.placeBid(sender, action.itemId, action.buyoutPrice)
+            null -> plugin.langManager.sendErrorMessage(sender, "general.no_pending_confirmation")
         }
     }
-    
+
     @EventHandler
     fun onPlayerChat(event: AsyncPlayerChatEvent) {
         val player = event.player

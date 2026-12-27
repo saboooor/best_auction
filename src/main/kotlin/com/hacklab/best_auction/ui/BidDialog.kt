@@ -22,6 +22,7 @@ object BidDialog {
     fun open(player: Player, plugin: Main, auction: AuctionItem, changing: Boolean = false,
              initial: String = "", error: String? = null) {
         if (!player.isOnline) return
+        plugin.bidHandler.clearPending(player)
         fun message(key: String, vararg args: Any) = plugin.langManager.getMessage(player, key, *args)
         fun price(amount: Long) = ItemUtils.formatPriceWithCurrency(amount, plugin.getEconomyProvider(), plugin)
         val title = message(if (changing) "ui.change_bid_header" else "ui.bid_prompt_header")
