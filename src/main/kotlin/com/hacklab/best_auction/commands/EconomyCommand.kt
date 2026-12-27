@@ -114,23 +114,12 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
     }
 
     override fun onTabComplete(sender: CommandSender, command: Command, alias: String, args: Array<out String>): List<String>? {
-        when (commandType) {
-            CommandType.BALANCE -> {
-                if (args.size == 1 && sender.hasPermission("auction.admin")) {
-                    return plugin.server.onlinePlayers
-                        .map { it.name }
-                        .filter { it.lowercase().startsWith(args[0].lowercase()) }
-                }
-            }
-            CommandType.PAY -> {
-                if (args.size == 1) {
-                    return plugin.server.onlinePlayers
-                        .filter { it.name != sender.name }
-                        .map { it.name }
-                        .filter { it.lowercase().startsWith(args[0].lowercase()) }
-                }
-            }
-        }
-        return emptyList()
+        if (args.size != 1) return emptyList()
+        if (commandType == CommandType.BALANCE && !sender.hasPermission("auction.admin")) return emptyList()
+        return plugin.server.onlinePlayers.asSequence()
+            .map { it.name }
+            .filter { commandType != CommandType.PAY || it != sender.name }
+            .filter { it.startsWith(args[0], ignoreCase = true) }
+            .toList()
     }
 }

@@ -12,11 +12,13 @@ import org.bukkit.command.CommandSender
 import org.bukkit.command.TabCompleter
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.meta.ItemMeta
 import java.util.*
 import kotlin.random.Random
 
 class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
+
+    private val balances = EconomyCommand(plugin, EconomyCommand.CommandType.BALANCE)
+    private val payments = EconomyCommand(plugin, EconomyCommand.CommandType.PAY)
 
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
         when (args.getOrNull(0)?.lowercase()) {
@@ -145,11 +147,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
             
             "cloud" -> {
                 if (!sender.hasPermission("auction.admin")) {
-                    if (sender is Player) {
-                        sender.sendMessage(plugin.langManager.getMessage("command.no_permission"))
-                    } else {
-                        sender.sendMessage(plugin.langManager.getMessage("command.no_permission"))
-                    }
+                    sender.sendMessage(plugin.langManager.getMessage("command.no_permission"))
                     return true
                 }
                 
@@ -255,32 +253,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 generateTestData(sender, count)
             }
             
-            "balance", "bal", "money" -> {
-                if (sender !is Player) {
-                    sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
-                    return true
-                }
-
-                val economyProvider = plugin.getEconomyProvider()
-                if (economyProvider == null) {
-                    plugin.langManager.sendErrorMessage(sender, "general.no_economy")
-                    return true
-                }
-
-                val targetName = args.getOrNull(1)
-                if (targetName != null && sender.hasPermission("auction.admin")) {
-                    val target = plugin.server.getOfflinePlayer(targetName)
-                    if (target.hasPlayedBefore() || target.isOnline) {
-                        val balance = economyProvider.format(economyProvider.getBalance(target))
-                        sender.sendMessage(plugin.langManager.getMessage(sender, "economy.balance_other", target.name ?: targetName, balance))
-                    } else {
-                        plugin.langManager.sendErrorMessage(sender, "general.player_not_found")
-                    }
-                } else {
-                    val balance = economyProvider.format(economyProvider.getBalance(sender))
-                    sender.sendMessage(plugin.langManager.getMessage(sender, "economy.balance_self", balance))
-                }
-            }
+            "balance", "bal", "money" -> return balances.onCommand(sender, command, label, args.drop(1).toTypedArray())
 
             "pay", "send" -> return EconomyCommand(plugin, EconomyCommand.CommandType.PAY)
                 .onCommand(sender, command, label, args.drop(1).toTypedArray())
@@ -388,14 +361,6 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 }
             }
 
-            "help" -> {
-                if (sender !is Player) {
-                    sendHelpMessageConsole(sender, label)
-                } else {
-                    sendHelpMessage(sender, label)
-                }
-            }
-
             else -> {
                 if (sender !is Player) {
                     sendHelpMessageConsole(sender, label)
@@ -409,6 +374,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
     }
 
     override fun onTabComplete(sender: CommandSender, command: Command, alias: String, args: Array<out String>): List<String>? {
+        if (args.isEmpty()) return emptyList()
         if (args.size == 1) {
             val commands = mutableListOf("sell", "bid", "cancel", "search", "mail", "confirm", "help", "balance", "pay")
             if (sender.hasPermission("auction.admin")) {
@@ -421,44 +387,28 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
             return commands.filter { it.startsWith(args[0].lowercase()) }
         }
 
-        if (args.size == 2 && args[0].lowercase() == "cloud") {
-            val cloudCommands = listOf("sync", "status", "validate", "dashboard", "gettoken", "settoken")
-            return cloudCommands.filter { it.startsWith(args[1].lowercase()) }
+        val subcommand = args[0].lowercase()
+        when (subcommand) {
+            "pay", "send" -> return payments.onTabComplete(sender, command, alias, args.drop(1).toTypedArray())
+            "balance", "bal", "money" -> return balances.onTabComplete(sender, command, alias, args.drop(1).toTypedArray())
         }
-
-        if (args.size == 3 && args[0].lowercase() == "cloud" && args[1].lowercase() == "sync") {
-            return listOf("force").filter { it.startsWith(args[2].lowercase()) }
-        }
-
-        // Economy command tab completion
-        if (args[0].lowercase() in listOf("pay", "send")) {
-            if (args.size == 2) {
-                return plugin.server.onlinePlayers
-                    .filter { it.name != sender.name }
-                    .map { it.name }
-                    .filter { it.lowercase().startsWith(args[1].lowercase()) }
+        if (!sender.hasPermission("auction.admin")) return emptyList()
+        if (subcommand == "cloud") {
+            val choices = when {
+                args.size == 2 -> listOf("sync", "status", "validate", "dashboard", "gettoken", "settoken")
+                args.size == 3 && args[1].equals("sync", ignoreCase = true) -> listOf("force")
+                else -> emptyList()
             }
+            return choices.filter { it.startsWith(args.last(), ignoreCase = true) }
         }
-
-        if (args[0].lowercase() in listOf("eco", "economy") && sender.hasPermission("auction.admin")) {
+        if (subcommand == "eco" || subcommand == "economy") {
             if (args.size == 2) {
-                return listOf("give", "take", "set").filter { it.startsWith(args[1].lowercase()) }
+                return listOf("give", "take", "set").filter { it.startsWith(args[1], ignoreCase = true) }
             }
             if (args.size == 3) {
-                return plugin.server.onlinePlayers
-                    .map { it.name }
-                    .filter { it.lowercase().startsWith(args[2].lowercase()) }
+                return plugin.server.onlinePlayers.map { it.name }.filter { it.startsWith(args[2], ignoreCase = true) }
             }
         }
-
-        if (args[0].lowercase() in listOf("balance", "bal", "money") && sender.hasPermission("auction.admin")) {
-            if (args.size == 2) {
-                return plugin.server.onlinePlayers
-                    .map { it.name }
-                    .filter { it.lowercase().startsWith(args[1].lowercase()) }
-            }
-        }
-
         return emptyList()
     }
 
