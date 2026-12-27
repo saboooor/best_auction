@@ -55,6 +55,9 @@ ui:
 
 # Mail settings
 mail:
+  # Show a clickable reminder for unclaimed mail when a player joins
+  notify_on_join: true
+
   # Maximum stored mail per player
   max_mail_per_player: 50
   
