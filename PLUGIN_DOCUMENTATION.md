@@ -81,8 +81,14 @@ debug:
 | `/ah cancel <ID>` | Cancel a listing | `/ah cancel 23` |
 | `/ah search <keyword>` | Search for items | `/ah search diamond` |
 | `/ah mail` | Open your mailbox | `/ah mail` |
+| `/ah history [page]` | See your closed listings | `/ah history 2` |
 | `/ah confirm` | Confirm and execute an action | `/ah confirm` |
 | `/ah help` | Show help | `/ah help` |
+
+History shows eight of your listings per page, newest listing date first.
+It groups cancellations and expirations without a sale under **Unsold**.
+Older records do not always include a final price or buyer, so the history
+shows only the original listing date, item, quantity, ID and outcome.
 
 ### Administrator Commands
 

@@ -57,6 +57,7 @@ Language follows the client locale, falling back to the server default when unav
 /ah bid <ID> <amount>        # Bid on an item
 /ah search <keyword>         # Search for items
 /ah mail                     # Open your mailbox
+/ah history [page]           # See which of your past listings sold
 ```
 
 Prices and bids use whole currency units. You can enter `1,500`, `1.5k`, `2M`, or
