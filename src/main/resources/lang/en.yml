@@ -75,6 +75,7 @@ mail:
   restore_failed: "Could not restore this item. Please contact an admin."
   inventory_full: "Inventory full! Clear some space and try again."
   mail_header: "=== Your Mailbox ==="
+  unreadable_count: "Items on this page that could not be loaded: {0}. Please contact an admin."
   mail_item: "Item: {0}"
   mail_reason: "Reason: {0}"
   mail_date: "Date: {0}"
