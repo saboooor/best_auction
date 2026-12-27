@@ -98,7 +98,7 @@ shows only the original listing date, item, quantity, ID and outcome.
 
 ### Amount Notation
 - **K/M/B notation**: `7.2K` (7,200), `1.5M` (1,500,000)
-- **Automatic abbreviation**: Amounts of 1,000 or more are automatically converted to K/M notation
+- **Automatic abbreviation**: Use K, M or B when the exact amount fits in two decimal places. For example, 1,250 displays as `1.25K`, while 1,251 keeps all its digits.
 
 ---
 

@@ -63,6 +63,7 @@ auction:
   invalid_bid_format: "Invalid bid amount format!"
   bid_format_example: "Examples"
   bid_too_low: "Bid amount too low! Minimum bid: {0} gil"
+  bid_too_low_formatted: "Bid amount too low! Minimum bid: {0}"
   bid_processing: "Processing bid..."
   bid_amount: "Bid amount"
   no_bid_found: "You have not bid on this item."

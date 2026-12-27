@@ -42,7 +42,7 @@ object BidDialog {
             when {
                 amount == null || amount <= 0 -> open(player, plugin, auction, changing, input.take(32), message("auction.invalid_bid_format"))
                 amount <= auction.currentPrice -> open(player, plugin, auction, changing, input.take(32),
-                    message("auction.bid_too_low", price(if (auction.currentPrice == Long.MAX_VALUE) Long.MAX_VALUE else auction.currentPrice + 1)))
+                    message("auction.bid_too_low_formatted", price(if (auction.currentPrice == Long.MAX_VALUE) Long.MAX_VALUE else auction.currentPrice + 1)))
                 else -> plugin.auctionManager.placeBid(player, auction.id, amount)
             }
         }
