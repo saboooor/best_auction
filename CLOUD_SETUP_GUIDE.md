@@ -95,6 +95,10 @@ cloud:
     item_sold: true        # When an item is sold
 ```
 
+Choose positive whole numbers for `cloud.timeout` and `cloud.sync.batch_size`.
+Retry counts and delays can be zero. Invalid values use the defaults shown
+above and generate a startup warning for the affected setting.
+
 ### Step 4: Verify the Configuration
 
 1. Start the server
