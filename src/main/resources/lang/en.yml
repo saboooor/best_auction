@@ -16,6 +16,7 @@ command:
   help_cancel: "- Cancel your listing"
   help_history: "- See your past listings"
   help_search: "- Search for items"
+  search_examples: "Try enchant:sharpness or lore:treasure in the search box."
   help_mail: "- Open mailbox"
   help_help: "- Show this help"
   help_confirm: "- Confirm cancellation or buyout"
