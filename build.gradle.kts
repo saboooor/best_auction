@@ -5,10 +5,13 @@ plugins {
 }
 
 group = "com.hacklab"
-version = "1.2-SNAPSHOT"
+version = providers.gradleProperty("releaseVersion").getOrElse("1.2-SNAPSHOT")
 
 repositories {
     mavenCentral()
+    maven("https://repo.opencollab.dev/main/") {
+        content { includeGroup("org.geysermc.cumulus") }
+    }
     maven("https://repo.papermc.io/repository/maven-public/") {
         name = "papermc-repo"
     }
@@ -25,6 +28,7 @@ dependencies {
         exclude(group = "org.bukkit", module = "bukkit")
     }
     implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8")
+    testImplementation("org.geysermc.cumulus:cumulus:1.1.2")
     implementation("org.jetbrains.exposed:exposed-core:0.44.1")
     implementation("org.jetbrains.exposed:exposed-dao:0.44.1")
     implementation("org.jetbrains.exposed:exposed-jdbc:0.44.1")

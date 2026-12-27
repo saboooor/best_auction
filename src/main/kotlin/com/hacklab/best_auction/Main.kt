@@ -193,8 +193,6 @@ class Main : JavaPlugin() {
         }
 
         try {
-            val commandMap = server.commandMap
-
             // /balance, /bal, /money commands
             val balanceCommand = EconomyCommand(this, EconomyCommand.CommandType.BALANCE)
             registerCommand("balance", balanceCommand, "Check your balance", listOf("bal", "money"))

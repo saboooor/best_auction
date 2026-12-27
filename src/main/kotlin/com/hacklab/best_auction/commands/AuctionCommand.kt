@@ -2,8 +2,10 @@ package com.hacklab.best_auction.commands
 
 import com.hacklab.best_auction.Main
 import com.hacklab.best_auction.data.AuctionCategory
+import com.hacklab.best_auction.managers.CloudToken
 import com.hacklab.best_auction.ui.AuctionUI
 import com.hacklab.best_auction.utils.ItemUtils
+import com.hacklab.best_auction.utils.formatQuote
 import org.bukkit.Material
 import org.bukkit.command.Command
 import org.bukkit.command.CommandExecutor
@@ -11,11 +13,13 @@ import org.bukkit.command.CommandSender
 import org.bukkit.command.TabCompleter
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.meta.ItemMeta
 import java.util.*
 import kotlin.random.Random
 
 class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
+
+    private val balances = EconomyCommand(plugin, EconomyCommand.CommandType.BALANCE)
+    private val payments = EconomyCommand(plugin, EconomyCommand.CommandType.PAY)
 
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
         when (args.getOrNull(0)?.lowercase()) {
@@ -36,8 +40,12 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                     return true
                 }
                 
+                if (price >= ItemUtils.MAX_AMOUNT) {
+                    plugin.langManager.sendErrorMessage(sender, "auction.start_too_high", (ItemUtils.MAX_AMOUNT - 1).toString())
+                    return true
+                }
                 val buyoutPrice = args.getOrNull(2)?.let { ItemUtils.parseAmount(it) }
-                if (buyoutPrice != null && buyoutPrice <= price) {
+                if (args.size > 2 && (buyoutPrice == null || buyoutPrice <= price)) {
                     plugin.langManager.sendErrorMessage(sender, "auction.invalid_buyout")
                     return true
                 }
@@ -45,6 +53,20 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 plugin.auctionManager.listItem(sender, price, buyoutPrice)
             }
             
+            "fee" -> {
+                if (sender !is Player) {
+                    sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
+                    return true
+                }
+                val price = args.getOrNull(1)?.let(ItemUtils::parseAmount)
+                if (price == null || price <= 0) {
+                    plugin.langManager.sendErrorMessage(sender, "auction.invalid_price")
+                    return true
+                }
+                val fee = plugin.auctionManager.quoteFee(sender, price) ?: return true
+                plugin.langManager.sendInfoMessage(sender, "auction.fee_preview", plugin.formatQuote(fee))
+            }
+
             "gui", "open", null -> {
                 if (sender !is Player) {
                     sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
@@ -114,6 +136,19 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 }
             }
             
+            "history" -> {
+                if (sender !is Player) {
+                    sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
+                    return true
+                }
+                val page = if (args.size == 1) 1 else args[1].toIntOrNull()
+                if (page == null || page <= 0 || args.size > 2) {
+                    plugin.langManager.sendErrorMessage(sender, "history.usage")
+                    return true
+                }
+                showAuctionHistory(plugin, sender, page)
+            }
+
             "search" -> {
                 if (sender !is Player) {
                     sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
@@ -140,11 +175,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
             
             "cloud" -> {
                 if (!sender.hasPermission("auction.admin")) {
-                    if (sender is Player) {
-                        sender.sendMessage(plugin.langManager.getMessage("command.no_permission"))
-                    } else {
-                        sender.sendMessage(plugin.langManager.getMessage("command.no_permission"))
-                    }
+                    sender.sendMessage(plugin.langManager.getMessage("command.no_permission"))
                     return true
                 }
                 
@@ -173,7 +204,8 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                     }
                     "validate" -> {
                         sender.sendMessage(plugin.langManager.getMessage("cloud.validating_token"))
-                        plugin.cloudEventManager.forceTokenValidation().thenAccept { valid ->
+                        plugin.cloudEventManager.validateForCommand { valid ->
+                            if (sender is Player && !sender.isOnline) return@validateForCommand
                             if (valid) {
                                 sender.sendMessage(plugin.langManager.getMessage("cloud.token_validation_success"))
                             } else {
@@ -203,11 +235,12 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                             return true
                         }
                         val token = args[2]
-                        plugin.config.set("cloud.api-token", token)
+                        CloudToken.save(plugin.config, token)
                         plugin.saveConfig()
                         sender.sendMessage(plugin.langManager.getMessage("cloud.token_set_validating"))
                         plugin.cloudEventManager.updateToken(token)
-                        plugin.cloudEventManager.forceTokenValidation().thenAccept { valid ->
+                        plugin.cloudEventManager.validateForCommand { valid ->
+                            if (sender is Player && !sender.isOnline) return@validateForCommand
                             if (valid) {
                                 sender.sendMessage(plugin.langManager.getMessage("cloud.token_set_success"))
                             } else {
@@ -248,83 +281,10 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 generateTestData(sender, count)
             }
             
-            "balance", "bal", "money" -> {
-                if (sender !is Player) {
-                    sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
-                    return true
-                }
+            "balance", "bal", "money" -> return balances.onCommand(sender, command, label, args.drop(1).toTypedArray())
 
-                val economyProvider = plugin.getEconomyProvider()
-                if (economyProvider == null) {
-                    plugin.langManager.sendErrorMessage(sender, "general.no_economy")
-                    return true
-                }
-
-                val targetName = args.getOrNull(1)
-                if (targetName != null && sender.hasPermission("auction.admin")) {
-                    val target = plugin.server.getOfflinePlayer(targetName)
-                    if (target.hasPlayedBefore() || target.isOnline) {
-                        val balance = economyProvider.format(economyProvider.getBalance(target))
-                        sender.sendMessage(plugin.langManager.getMessage(sender, "economy.balance_other", target.name ?: targetName, balance))
-                    } else {
-                        plugin.langManager.sendErrorMessage(sender, "general.player_not_found")
-                    }
-                } else {
-                    val balance = economyProvider.format(economyProvider.getBalance(sender))
-                    sender.sendMessage(plugin.langManager.getMessage(sender, "economy.balance_self", balance))
-                }
-            }
-
-            "pay", "send" -> {
-                if (sender !is Player) {
-                    sender.sendMessage(plugin.langManager.getMessage("command.only_players"))
-                    return true
-                }
-
-                val economyProvider = plugin.getEconomyProvider()
-                if (economyProvider == null) {
-                    plugin.langManager.sendErrorMessage(sender, "general.no_economy")
-                    return true
-                }
-
-                if (args.size < 3) {
-                    plugin.langManager.sendErrorMessage(sender, "command.insufficient_args")
-                    return true
-                }
-
-                val targetName = args[1]
-                val amount = ItemUtils.parseAmount(args[2])
-
-                if (amount == null || amount <= 0) {
-                    plugin.langManager.sendErrorMessage(sender, "economy.pay_invalid_amount")
-                    return true
-                }
-
-                val target = plugin.server.getPlayer(targetName)
-                if (target == null) {
-                    plugin.langManager.sendErrorMessage(sender, "general.player_not_found")
-                    return true
-                }
-
-                if (target.uniqueId == sender.uniqueId) {
-                    plugin.langManager.sendErrorMessage(sender, "economy.pay_self")
-                    return true
-                }
-
-                if (!economyProvider.has(sender, amount.toDouble())) {
-                    plugin.langManager.sendErrorMessage(sender, "economy.pay_not_enough")
-                    return true
-                }
-
-                if (economyProvider.withdrawPlayer(sender, amount.toDouble()) &&
-                    economyProvider.depositPlayer(target, amount.toDouble())) {
-                    val formattedAmount = economyProvider.format(amount.toDouble())
-                    sender.sendMessage(plugin.langManager.getMessage(sender, "economy.pay_success", target.name, formattedAmount))
-                    target.sendMessage(plugin.langManager.getMessage(target, "economy.pay_received", sender.name, formattedAmount))
-                } else {
-                    plugin.langManager.sendErrorMessage(sender, "general.unknown_error")
-                }
-            }
+            "pay", "send" -> return EconomyCommand(plugin, EconomyCommand.CommandType.PAY)
+                .onCommand(sender, command, label, args.drop(1).toTypedArray())
 
             "eco", "economy" -> {
                 if (!sender.hasPermission("auction.admin")) {
@@ -383,7 +343,10 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
 
                 when (action) {
                     "give", "add" -> {
-                        internalEconomy.depositPlayer(target, amount.toDouble())
+                        if (!internalEconomy.depositPlayer(target, amount.toDouble())) {
+                            sender.sendMessage(plugin.langManager.getMessage("general.unknown_error"))
+                            return true
+                        }
                         val message = if (sender is Player) {
                             plugin.langManager.getMessage(sender, "economy.eco_give_success", displayName, formattedAmount)
                         } else {
@@ -392,7 +355,7 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                         sender.sendMessage(message)
                     }
                     "take", "remove" -> {
-                        if (!internalEconomy.has(target, amount.toDouble())) {
+                        if (!internalEconomy.withdrawPlayer(target, amount.toDouble())) {
                             if (sender is Player) {
                                 plugin.langManager.sendErrorMessage(sender, "economy.eco_take_not_enough")
                             } else {
@@ -400,7 +363,6 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                             }
                             return true
                         }
-                        internalEconomy.withdrawPlayer(target, amount.toDouble())
                         val message = if (sender is Player) {
                             plugin.langManager.getMessage(sender, "economy.eco_take_success", displayName, formattedAmount)
                         } else {
@@ -427,14 +389,6 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                 }
             }
 
-            "help" -> {
-                if (sender !is Player) {
-                    sendHelpMessageConsole(sender, label)
-                } else {
-                    sendHelpMessage(sender, label)
-                }
-            }
-
             else -> {
                 if (sender !is Player) {
                     sendHelpMessageConsole(sender, label)
@@ -448,8 +402,9 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
     }
 
     override fun onTabComplete(sender: CommandSender, command: Command, alias: String, args: Array<out String>): List<String>? {
+        if (args.isEmpty()) return emptyList()
         if (args.size == 1) {
-            val commands = mutableListOf("sell", "bid", "cancel", "search", "mail", "confirm", "help", "balance", "pay")
+            val commands = mutableListOf("sell", "fee", "bid", "cancel", "search", "mail", "confirm", "help", "balance", "pay")
             if (sender.hasPermission("auction.admin")) {
                 commands.add("cloud")
                 commands.add("eco")
@@ -457,47 +412,32 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                     commands.add("testdata")
                 }
             }
+            if (sender is Player) commands.add("history")
             return commands.filter { it.startsWith(args[0].lowercase()) }
         }
 
-        if (args.size == 2 && args[0].lowercase() == "cloud") {
-            val cloudCommands = listOf("sync", "status", "validate", "dashboard", "gettoken", "settoken")
-            return cloudCommands.filter { it.startsWith(args[1].lowercase()) }
+        val subcommand = args[0].lowercase()
+        when (subcommand) {
+            "pay", "send" -> return payments.onTabComplete(sender, command, alias, args.drop(1).toTypedArray())
+            "balance", "bal", "money" -> return balances.onTabComplete(sender, command, alias, args.drop(1).toTypedArray())
         }
-
-        if (args.size == 3 && args[0].lowercase() == "cloud" && args[1].lowercase() == "sync") {
-            return listOf("force").filter { it.startsWith(args[2].lowercase()) }
-        }
-
-        // Economy command tab completion
-        if (args[0].lowercase() in listOf("pay", "send")) {
-            if (args.size == 2) {
-                return plugin.server.onlinePlayers
-                    .filter { it.name != sender.name }
-                    .map { it.name }
-                    .filter { it.lowercase().startsWith(args[1].lowercase()) }
+        if (!sender.hasPermission("auction.admin")) return emptyList()
+        if (subcommand == "cloud") {
+            val choices = when {
+                args.size == 2 -> listOf("sync", "status", "validate", "dashboard", "gettoken", "settoken")
+                args.size == 3 && args[1].equals("sync", ignoreCase = true) -> listOf("force")
+                else -> emptyList()
             }
+            return choices.filter { it.startsWith(args.last(), ignoreCase = true) }
         }
-
-        if (args[0].lowercase() in listOf("eco", "economy") && sender.hasPermission("auction.admin")) {
+        if (subcommand == "eco" || subcommand == "economy") {
             if (args.size == 2) {
-                return listOf("give", "take", "set").filter { it.startsWith(args[1].lowercase()) }
+                return listOf("give", "take", "set").filter { it.startsWith(args[1], ignoreCase = true) }
             }
             if (args.size == 3) {
-                return plugin.server.onlinePlayers
-                    .map { it.name }
-                    .filter { it.lowercase().startsWith(args[2].lowercase()) }
+                return plugin.server.onlinePlayers.map { it.name }.filter { it.startsWith(args[2], ignoreCase = true) }
             }
         }
-
-        if (args[0].lowercase() in listOf("balance", "bal", "money") && sender.hasPermission("auction.admin")) {
-            if (args.size == 2) {
-                return plugin.server.onlinePlayers
-                    .map { it.name }
-                    .filter { it.lowercase().startsWith(args[1].lowercase()) }
-            }
-        }
-
         return emptyList()
     }
 
@@ -505,8 +445,10 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
         plugin.langManager.sendInfoMessage(player, "command.help_header")
         player.sendMessage("§e/$label §7${plugin.langManager.getMessage(player, "command.help_gui")}")
         player.sendMessage("§e/$label sell <price> [buyout] §7${plugin.langManager.getMessage(player, "command.help_sell")}")
+        player.sendMessage("§e/$label fee <price> §7${plugin.langManager.getMessage(player, "command.help_fee")}")
         player.sendMessage("§e/$label bid <id> <amount> §7${plugin.langManager.getMessage(player, "command.help_bid")}")
         player.sendMessage("§e/$label cancel <id> §7${plugin.langManager.getMessage(player, "command.help_cancel")}")
+        player.sendMessage("§e/$label history [page] §7${plugin.langManager.getMessage(player, "command.help_history")}")
         player.sendMessage("§e/$label search <name> §7${plugin.langManager.getMessage(player, "command.help_search")}")
         player.sendMessage("§e/$label mail §7${plugin.langManager.getMessage(player, "command.help_mail")}")
         player.sendMessage("§e/$label confirm §7${plugin.langManager.getMessage(player, "command.help_confirm")}")

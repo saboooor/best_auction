@@ -21,42 +21,17 @@ This guide explains how to configure automatic deployment from GitHub Actions to
 
 ### 3. Configure GitHub Secrets
 
-Add the following under Settings > Secrets and variables > Actions in your GitHub repository:
+Set both `MODRINTH_PAT` and `MODRINTH_PROJECT_ID` under Settings > Secrets and variables > Actions in the repository that runs the workflow.
 
-```
-MODRINTH_PAT=<your_Modrinth_token>          # ✅ Already configured
-MODRINTH_PROJECT_ID=<your_project_ID>      # 📝 Configuration required
-```
-
-**Note**: `MODRINTH_PAT` is already configured. Only `MODRINTH_PROJECT_ID` needs to be set.
-
-### 4. Adjust the Workflow File
-
-Adjust the following section of `.github/workflows/release.yml`:
-
-```yaml
-# Modrinth configuration
-modrinth-id: ${{ secrets.MODRINTH_PROJECT_ID }}  # Your project ID
-modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-
-# Game versions (adjust the supported versions)
-game-versions: |
-  1.20.6
-  1.20.5
-  1.20.4
-  1.20.1
-
-# Mod loaders (adjust the supported platforms)
-loaders: |
-  paper
-  spigot
-  bukkit
-```
+The [release workflow](workflows/release.yml) targets Paper 1.21.10 on Java 21. It builds the version from the pushed tag and uses the same shaded JAR for GitHub and Modrinth.
 
 ## 🚀 Deployment Steps
 
 ### Automatic Deployment
-Deployment runs automatically when you push a v tag:
+Pushing a `v` tag deploys automatically. A tag such as `v1.0.0` creates a stable release.
+Hyphenated prerelease tags such as `v1.0.0-rc.1` create GitHub prereleases and use
+Modrinth’s beta channel. Alpha, dev and snapshot tags use the alpha channel.
+Build metadata after `+` does not change the channel.
 
 ```bash
 # Example: Release version 1.0.0
@@ -68,10 +43,10 @@ git push origin v1.0.0
 
 Before deploying, check the following:
 
-- [ ] The version in `build.gradle.kts` is correct
+- [ ] The tag specifies the intended version and release channel
 - [ ] The information in `plugin.yml` is up to date
 - [ ] Documentation is updated
-- [ ] Tests pass (`./gradlew test`)
+- [ ] The build and tests pass (`./gradlew clean build`)
 
 ## 📝 Modrinth Project Settings
 

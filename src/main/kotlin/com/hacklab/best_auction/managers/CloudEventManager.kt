@@ -18,24 +18,22 @@ import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 
 class CloudEventManager(private val plugin: Main) {
     
     private val httpClient: HttpClient
-    private val eventQueue = ConcurrentLinkedQueue<AuctionEventData>()
+    private val eventQueue: EventDelivery<AuctionEventData>
+    @Volatile
     private var isProcessing = false
-    private var isTokenValid = false
-    private var lastTokenValidation = 0L
+    private val token = CloudToken(plugin.config)
+    private val hasValidToken get() = token.validated != null
     
     private val isEnabled: Boolean
         get() = plugin.config.getBoolean("cloud.enabled", false)
     
     private val baseUrl: String
         get() = plugin.config.getString("cloud.base_url", "")!!
-    
-    private var apiToken: String = plugin.config.getString("cloud.api_token", "")!!
     
     private val eventsEndpoint: String
         get() = "$baseUrl/api/events"
@@ -62,7 +60,7 @@ class CloudEventManager(private val plugin: Main) {
         plugin.logger.info("[CloudEvent] Initializing Cloud Event Manager")
         plugin.logger.info("[CloudEvent] Cloud enabled: $isEnabled")
         plugin.logger.info("[CloudEvent] Base URL: $baseUrl")
-        plugin.logger.info("[CloudEvent] API Token configured: ${apiToken.isNotBlank()}")
+        plugin.logger.info("[CloudEvent] API Token configured: ${token.configured()}")
         
         httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofMillis(timeout))
@@ -80,9 +78,13 @@ class CloudEventManager(private val plugin: Main) {
             }
         }
         
-        // Start background event processor
-        startEventProcessor()
+        eventQueue = EventDelivery(
+            retryAttempts, CompletableFuture.delayedExecutor(retryDelay, TimeUnit.MILLISECONDS),
+            ::sendEventHttp, { plugin.logger.warning("Cloud delivery failed for ${it.eventType} on auction ${it.auctionId}") }
+        )
         
+        isProcessing = true
+
         // Start token revalidation timer if enabled
         val revalidateInterval = plugin.config.getInt("cloud.auth.revalidate_interval", 60)
         if (isEnabled && revalidateInterval > 0) {
@@ -91,28 +93,23 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun sendEvent(eventData: AuctionEventData) {
-        plugin.logger.info("[CloudEvent] Attempting to send event: ${eventData.eventType} for auction ${eventData.auctionId}")
-        
-        if (!isEnabled) {
-            plugin.logger.info("[CloudEvent] Cloud integration is disabled in config")
-            return
-        }
-        
+        if (!isProcessing || !isEnabled) return
+
         if (baseUrl.isBlank()) {
             plugin.logger.warning("[CloudEvent] Cloud base URL not configured (cloud.base_url is empty)")
             return
         }
         
-        if (apiToken.isBlank()) {
+        if (!token.configured()) {
             plugin.logger.warning("[CloudEvent] Cloud API token not configured (cloud.api_token is empty)")
             return
         }
         
         plugin.logger.info("[CloudEvent] Using base URL: $baseUrl")
         plugin.logger.info("[CloudEvent] Events endpoint: $eventsEndpoint")
-        plugin.logger.info("[CloudEvent] Token validation status: $isTokenValid")
+        plugin.logger.info("[CloudEvent] Token validation status: $hasValidToken")
         
-        if (!isTokenValid) {
+        if (!hasValidToken) {
             plugin.logger.warning("[CloudEvent] Cloud API token is not valid, skipping event: ${eventData.eventType}")
             return
         }
@@ -133,72 +130,10 @@ class CloudEventManager(private val plugin: Main) {
         
         // Add to queue for background processing
         eventQueue.offer(eventData)
-        plugin.logger.info("[CloudEvent] Queued cloud event: ${eventData.eventType} for auction ${eventData.auctionId}, queue size: ${eventQueue.size}")
     }
-    
-    private fun startEventProcessor() {
-        object : BukkitRunnable() {
-            override fun run() {
-                processEventQueue()
-            }
-        }.runTaskTimerAsynchronously(plugin, 20L, 20L) // Run every second
-    }
-    
-    private fun processEventQueue() {
-        if (isProcessing || eventQueue.isEmpty()) {
-            return
-        }
-        
-        isProcessing = true
-        
-        try {
-            val event = eventQueue.poll()
-            if (event != null) {
-                sendEventWithRetry(event, 0)
-                    .whenComplete { success, throwable ->
-                        isProcessing = false
-                        if (success) {
-                            plugin.logger.info("[CloudEvent] Successfully sent event: ${event.eventType}")
-                        } else {
-                            plugin.logger.warning("[CloudEvent] Failed to send event after all retries: ${event.eventType}")
-                            if (throwable != null) {
-                                plugin.logger.warning("Error: ${throwable.message}")
-                            }
-                        }
-                    }
-            } else {
-                isProcessing = false
-            }
-        } catch (e: Exception) {
-            isProcessing = false
-            plugin.logger.warning("Error processing event queue: ${e.message}")
-        }
-    }
-    
-    private fun sendEventWithRetry(eventData: AuctionEventData, attempt: Int): CompletableFuture<Boolean> {
-        return sendEventHttp(eventData)
-            .thenCompose { success ->
-                if (success || attempt >= retryAttempts) {
-                    CompletableFuture.completedFuture(success)
-                } else {
-                    // Wait before retry
-                    CompletableFuture.delayedExecutor(retryDelay, TimeUnit.MILLISECONDS)
-                        .execute { }
-                    
-                    plugin.logger.fine("Retrying cloud event (attempt ${attempt + 1}/${retryAttempts}): ${eventData.eventType}")
-                    sendEventWithRetry(eventData, attempt + 1)
-                }
-            }
-            .exceptionally { throwable ->
-                plugin.logger.warning("HTTP request failed: ${throwable.message}")
-                if (attempt < retryAttempts) {
-                    plugin.logger.fine("Will retry cloud event (attempt ${attempt + 1}/${retryAttempts}): ${eventData.eventType}")
-                }
-                false
-            }
-    }
-    
+
     private fun sendEventHttp(eventData: AuctionEventData): CompletableFuture<Boolean> {
+        val apiToken = token.validated ?: return CompletableFuture.completedFuture(false)
         return try {
             val requestBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(eventsEndpoint))
@@ -211,7 +146,6 @@ class CloudEventManager(private val plugin: Main) {
             val request = requestBuilder.build()
             
             plugin.logger.info("[CloudEvent] Sending HTTP request to: $eventsEndpoint")
-            plugin.logger.info("[CloudEvent] Request body: ${eventData.toJson()}")
             
             httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                 .thenApply { response ->
@@ -232,71 +166,61 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun shutdown() {
-        // Process remaining events in queue before shutdown
-        val remainingEvents = mutableListOf<AuctionEventData>()
-        while (eventQueue.isNotEmpty()) {
-            eventQueue.poll()?.let { remainingEvents.add(it) }
-        }
-        
-        if (remainingEvents.isNotEmpty()) {
-            plugin.logger.info("Processing ${remainingEvents.size} remaining cloud events before shutdown...")
-            // Note: In a real shutdown, you might want to wait for these to complete
+        isProcessing = false
+        val pending = eventQueue.close(1000)
+        if (pending > 0) plugin.logger.warning("$pending cloud events still pending at shutdown")
+    }
+
+    fun validateToken(): CompletableFuture<Boolean> {
+        return validateToken(token.begin())
+    }
+
+    internal fun validateForCommand(reply: (Boolean) -> Unit) {
+        val request = token.begin()
+        val scheduler = plugin.server.scheduler
+        validateToken(request).thenAccept { valid ->
+            if (plugin.isEnabled) scheduler.runTask(plugin, Runnable {
+                // A second rotation may have arrived between HTTP completion and this tick.
+                if (token.isCurrent(request)) reply(valid)
+            })
         }
     }
-    
-    fun validateToken(): CompletableFuture<Boolean> {
-        if (!isEnabled || apiToken.isBlank()) {
-            isTokenValid = false
-            return CompletableFuture.completedFuture(false)
+
+    private fun validateToken(validation: CloudToken.Validation): CompletableFuture<Boolean> {
+        if (!isEnabled || validation.value.isBlank()) {
+            return CompletableFuture.completedFuture(token.complete(validation, false))
         }
-        
-        plugin.logger.info("Validating cloud API token...")
-        
         return try {
             val request = HttpRequest.newBuilder()
                 .uri(URI.create(validateEndpoint))
-                .header("Authorization", "Bearer $apiToken")
+                .header("Authorization", "Bearer ${validation.value}")
                 .header("User-Agent", "BestAuction-Plugin/1.0")
                 .timeout(Duration.ofMillis(timeout))
                 .POST(HttpRequest.BodyPublishers.noBody())
                 .build()
-            
-            httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                .thenApply { response ->
-                    val statusCode = response.statusCode()
-                    val success = statusCode in 200..299
-                    
-                    if (success) {
-                        plugin.logger.info("Cloud API token validation successful")
-                        isTokenValid = true
-                        lastTokenValidation = System.currentTimeMillis()
-                    } else {
-                        plugin.logger.warning("Cloud API token validation failed: HTTP $statusCode")
-                        plugin.logger.warning("Response: ${response.body()}")
-                        isTokenValid = false
+
+            httpClient.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                .handle { response, error ->
+                    val valid = error == null && response.statusCode() in 200..299
+                    if (!valid) {
+                        val reason = error?.javaClass?.simpleName ?: "HTTP ${response.statusCode()}"
+                        plugin.logger.warning("Cloud API token validation failed: $reason")
                     }
-                    
-                    success
-                }
-                .exceptionally { throwable ->
-                    plugin.logger.warning("Cloud API token validation error: ${throwable.message}")
-                    isTokenValid = false
-                    false
+                    token.complete(validation, valid)
                 }
         } catch (e: Exception) {
-            plugin.logger.warning("Failed to validate cloud API token: ${e.message}")
-            isTokenValid = false
-            CompletableFuture.completedFuture(false)
+            plugin.logger.warning("Could not validate cloud API token: ${e.javaClass.simpleName}")
+            CompletableFuture.completedFuture(token.complete(validation, false))
         }
     }
-    
+
     private fun startTokenRevalidationTimer(intervalMinutes: Int) {
         object : BukkitRunnable() {
             override fun run() {
                 val now = System.currentTimeMillis()
                 val intervalMs = intervalMinutes * 60 * 1000L
                 
-                if (now - lastTokenValidation > intervalMs) {
+                if (now - token.lastSuccess > intervalMs) {
                     validateToken()
                 }
             }
@@ -307,12 +231,12 @@ class CloudEventManager(private val plugin: Main) {
     
     fun isCloudEnabled(): Boolean = isEnabled
     
-    fun isTokenValid(): Boolean = isTokenValid
+    fun isTokenValid(): Boolean = hasValidToken
     
     fun forceTokenValidation(): CompletableFuture<Boolean> = validateToken()
     
     fun performInitialSync(): CompletableFuture<SyncResult> {
-        if (!isEnabled || !isTokenValid) {
+        if (!isEnabled || !hasValidToken) {
             plugin.logger.warning("Cannot perform initial sync: cloud not enabled or token invalid")
             return CompletableFuture.completedFuture(SyncResult(false, 0, 0, "Cloud not enabled or token invalid"))
         }
@@ -366,7 +290,7 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun performManualSync(forceFullSync: Boolean = false): CompletableFuture<SyncResult> {
-        if (!isEnabled || !isTokenValid) {
+        if (!isEnabled || !hasValidToken) {
             return CompletableFuture.completedFuture(SyncResult(false, 0, 0, "Cloud not enabled or token invalid"))
         }
         
@@ -379,19 +303,22 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     private fun performBatchSync(syncType: String): SyncResult {
+        var totalSyncedAuctions = 0
+        var totalSyncedBids = 0
         return try {
             val auctions = getAllActiveAuctions()
             val batchSize = plugin.config.getInt("cloud.sync.batch_size", 50)
             val batchDelay = plugin.config.getLong("cloud.sync.batch_delay", 1000)
             
-            var totalSyncedAuctions = 0
-            var totalSyncedBids = 0
-            
-            auctions.chunked(batchSize).forEachIndexed { index, batch ->
+            auctions.chunked(batchSize).forEachIndexed { index, rows ->
                 if (index > 0) {
                     Thread.sleep(batchDelay)
                 }
                 
+                // Both callers run on a worker. Never hold a SQL transaction while waiting for Paper.
+                val batch = plugin.server.scheduler.callSyncMethod(plugin) {
+                    rows.map { (row, bids) -> syncItem(row, bids, ItemUtils::deserializeItemStack) }
+                }.get(30, TimeUnit.SECONDS)
                 val request = BatchSyncRequest.create(serverId, syncType, batch)
                 val success = sendBatchSync(request)
                 
@@ -406,11 +333,13 @@ class CloudEventManager(private val plugin: Main) {
             
             SyncResult(true, totalSyncedAuctions, totalSyncedBids)
         } catch (e: Exception) {
-            SyncResult(false, 0, 0, e.message)
+            if (e is InterruptedException) Thread.currentThread().interrupt()
+            SyncResult(false, totalSyncedAuctions, totalSyncedBids, e.message)
         }
     }
     
     private fun sendBatchSync(request: BatchSyncRequest): Boolean {
+        val apiToken = token.validated ?: return false
         return try {
             val httpRequest = HttpRequest.newBuilder()
                 .uri(URI.create(syncEndpoint))
@@ -437,15 +366,14 @@ class CloudEventManager(private val plugin: Main) {
         }
     }
     
-    private fun getAllActiveAuctions(): List<AuctionSyncData> {
+    private fun getAllActiveAuctions(): List<Pair<ResultRow, List<BidSyncData>>> {
         return transaction {
             AuctionItems.select { AuctionItems.isActive eq true }
+                .andWhere { not(AuctionItems.isSold) }
                 .orderBy(AuctionItems.createdAt)
-                .mapNotNull { auctionRow ->
+                .map { auctionRow ->
+                    val auctionId = auctionRow[AuctionItems.id].value
                     try {
-                        val auctionId = auctionRow[AuctionItems.id].value
-                        val item = ItemUtils.deserializeItemStack(auctionRow[AuctionItems.itemData])
-                        
                         // Get bids for this auction if enabled
                         val bids = if (plugin.config.getBoolean("cloud.sync.include_bids", true)) {
                             Bids.select { Bids.auctionItem eq auctionId }
@@ -461,43 +389,19 @@ class CloudEventManager(private val plugin: Main) {
                         } else {
                             emptyList()
                         }
-                        
-                        AuctionSyncData(
-                            auctionId = auctionId,
-                            sellerUuid = auctionRow[AuctionItems.sellerUuid],
-                            sellerName = auctionRow[AuctionItems.sellerName],
-                            itemName = item?.itemMeta?.displayName ?: item?.type?.name ?: "Unknown",
-                            itemType = item?.type?.name ?: "UNKNOWN",
-                            quantity = auctionRow[AuctionItems.quantity],
-                            startPrice = auctionRow[AuctionItems.startPrice],
-                            buyoutPrice = auctionRow[AuctionItems.buyoutPrice],
-                            currentPrice = auctionRow[AuctionItems.currentPrice],
-                            category = auctionRow[AuctionItems.category],
-                            listingFee = auctionRow[AuctionItems.listingFee],
-                            createdAt = auctionRow[AuctionItems.createdAt].format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
-                            expiresAt = auctionRow[AuctionItems.expiresAt].format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
-                            isActive = auctionRow[AuctionItems.isActive],
-                            isSold = auctionRow[AuctionItems.isSold],
-                            bids = bids,
-                            // Add item detail fields
-                            itemLore = item?.itemMeta?.lore,
-                            itemEnchantments = item?.itemMeta?.enchants?.mapKeys { it.key.key.toString() }?.mapValues { it.value },
-                            itemData = if (item != null) ItemUtils.serializeItemStack(item) else null,
-                            itemDurability = if (item?.type?.maxDurability != 0.toShort()) item?.durability?.toInt() else null,
-                            itemCustomModelData = item?.itemMeta?.customModelData
-                        )
+                        auctionRow to bids
                     } catch (e: Exception) {
-                        plugin.logger.warning("Failed to process auction ${auctionRow[AuctionItems.id]}: ${e.message}")
-                        null
+                        throw IllegalStateException("Cannot read bids for auction $auctionId", e)
                     }
                 }
         }
     }
-    
+
     private fun getLastSyncStatus(): SyncStatusRecord? {
         return transaction {
             CloudSyncStatus.select { CloudSyncStatus.serverId eq this@CloudEventManager.serverId }
-                .orderBy(CloudSyncStatus.createdAt to SortOrder.DESC)
+                .orderBy(CloudSyncStatus.createdAt to SortOrder.DESC, CloudSyncStatus.id to SortOrder.DESC)
+                .limit(1)
                 .firstOrNull()?.let { row ->
                     SyncStatusRecord(
                         serverId = row[CloudSyncStatus.serverId],
@@ -523,9 +427,7 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     fun updateToken(newToken: String) {
-        apiToken = newToken
-        isTokenValid = false
-        lastTokenValidation = 0L
+        token.replace(newToken)
         plugin.logger.info("Cloud API token updated. Revalidation required.")
     }
 }

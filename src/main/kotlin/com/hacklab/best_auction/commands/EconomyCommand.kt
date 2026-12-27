@@ -1,6 +1,7 @@
 package com.hacklab.best_auction.commands
 
 import com.hacklab.best_auction.Main
+import com.hacklab.best_auction.economy.transfer
 import com.hacklab.best_auction.utils.ItemUtils
 import org.bukkit.command.Command
 import org.bukkit.command.CommandExecutor
@@ -58,7 +59,6 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
     private fun handlePay(sender: Player, args: Array<out String>, economyProvider: com.hacklab.best_auction.economy.EconomyProvider) {
         if (args.size < 2) {
             plugin.langManager.sendErrorMessage(sender, "command.insufficient_args")
-            sender.sendMessage("§7Usage: /pay <player> <amount>")
             return
         }
 
@@ -70,7 +70,7 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
             return
         }
 
-        val target = plugin.server.getPlayer(targetName)
+        val target = plugin.server.getPlayerExact(targetName)
         if (target == null) {
             plugin.langManager.sendErrorMessage(sender, "general.player_not_found")
             return
@@ -81,14 +81,31 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
             return
         }
 
-        if (!economyProvider.has(sender, amount.toDouble())) {
+        val hasFunds = try {
+            economyProvider.has(sender, amount.toDouble())
+        } catch (e: Exception) {
+            plugin.logger.warning("Could not check balance for ${sender.uniqueId}: ${e.message}")
+            plugin.langManager.sendErrorMessage(sender, "general.unknown_error")
+            return
+        }
+        if (!hasFunds) {
             plugin.langManager.sendErrorMessage(sender, "economy.pay_not_enough")
             return
         }
 
-        if (economyProvider.withdrawPlayer(sender, amount.toDouble()) &&
-            economyProvider.depositPlayer(target, amount.toDouble())) {
-            val formattedAmount = economyProvider.format(amount.toDouble())
+        val paid = try {
+            economyProvider.transfer(sender, target, amount)
+        } catch (e: Exception) {
+            plugin.logger.severe("Check payment of $amount from ${sender.uniqueId} to ${target.uniqueId}: ${e.message}")
+            false
+        }
+        if (paid) {
+            // A formatter failure after a successful transfer must not look like a failed payment.
+            val formattedAmount = try {
+                economyProvider.format(amount.toDouble())
+            } catch (_: Exception) {
+                amount.toString()
+            }
             sender.sendMessage(plugin.langManager.getMessage(sender, "economy.pay_success", target.name, formattedAmount))
             target.sendMessage(plugin.langManager.getMessage(target, "economy.pay_received", sender.name, formattedAmount))
         } else {
@@ -97,23 +114,12 @@ class EconomyCommand(private val plugin: Main, private val commandType: CommandT
     }
 
     override fun onTabComplete(sender: CommandSender, command: Command, alias: String, args: Array<out String>): List<String>? {
-        when (commandType) {
-            CommandType.BALANCE -> {
-                if (args.size == 1 && sender.hasPermission("auction.admin")) {
-                    return plugin.server.onlinePlayers
-                        .map { it.name }
-                        .filter { it.lowercase().startsWith(args[0].lowercase()) }
-                }
-            }
-            CommandType.PAY -> {
-                if (args.size == 1) {
-                    return plugin.server.onlinePlayers
-                        .filter { it.name != sender.name }
-                        .map { it.name }
-                        .filter { it.lowercase().startsWith(args[0].lowercase()) }
-                }
-            }
-        }
-        return emptyList()
+        if (args.size != 1) return emptyList()
+        if (commandType == CommandType.BALANCE && !sender.hasPermission("auction.admin")) return emptyList()
+        return plugin.server.onlinePlayers.asSequence()
+            .map { it.name }
+            .filter { commandType != CommandType.PAY || it != sender.name }
+            .filter { it.startsWith(args[0], ignoreCase = true) }
+            .toList()
     }
 }

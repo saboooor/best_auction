@@ -1,7 +1,6 @@
 package com.hacklab.best_auction.ui
 
 import com.hacklab.best_auction.Main
-import com.hacklab.best_auction.commands.checkAuctionAccess
 import com.hacklab.best_auction.data.AuctionCategory
 import com.hacklab.best_auction.data.AuctionItem
 import com.hacklab.best_auction.utils.ItemUtils
@@ -13,17 +12,14 @@ import org.bukkit.event.Listener
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.meta.ItemMeta
+import org.bukkit.inventory.InventoryHolder
+import org.bukkit.event.inventory.InventoryDragEvent
+import java.util.UUID
 
 class AuctionUI : Listener {
 
     companion object {
-        private const val SEARCH_TITLE = "§6Search Results"
         private const val ITEMS_PER_PAGE = 36
-
-        // Session data to track current page and search parameters
-        private val playerPages = mutableMapOf<String, Int>()
-        private val playerSessions = mutableMapOf<String, PaginationSession>()
 
         data class PaginationSession(
             val type: SessionType,
@@ -32,7 +28,7 @@ class AuctionUI : Listener {
         )
 
         enum class SessionType {
-            MAIN, SEARCH, MY_LISTINGS
+            MAIN, SEARCH, MY_LISTINGS, MY_BIDS
         }
 
         fun openMainUI(player: Player, plugin: Main) {
@@ -40,48 +36,35 @@ class AuctionUI : Listener {
         }
 
         fun openCategoryUI(player: Player, plugin: Main, category: AuctionCategory, page: Int = 0) {
-            val categoryDisplayName = getCategoryDisplayName(category, plugin, player)
-            val inventory = Bukkit.createInventory(null, 54, "§6$categoryDisplayName")
-            val items = plugin.auctionManager.getActiveListings(category)
-
-            // Store session data
-            playerPages[player.name] = page
-            playerSessions[player.name] = PaginationSession(SessionType.MAIN, category)
-
-            // Items in slots 0-35
-            val startIndex = page * ITEMS_PER_PAGE
-            val endIndex = minOf(startIndex + ITEMS_PER_PAGE, items.size)
-
-            items.subList(startIndex, endIndex).forEachIndexed { index, auctionItem ->
-                val displayItem = createAuctionDisplayItem(auctionItem, player, plugin)
-                inventory.setItem(index, displayItem)
-            }
-
-            addSubPageNavigationButtons(inventory, plugin, player, page, items.size)
-
-            player.openInventory(inventory)
+            showPage(player, plugin, PaginationSession(SessionType.MAIN, category), page)
         }
 
         fun openSearchUI(player: Player, plugin: Main, searchTerm: String, page: Int = 0) {
-            val searchTitle = plugin.langManager.getMessage(player, "ui.search_results")
-            val inventory = Bukkit.createInventory(null, 54, "§6$searchTitle: $searchTerm")
-            val items = plugin.auctionManager.getActiveListings(searchTerm = searchTerm)
+            showPage(player, plugin, PaginationSession(SessionType.SEARCH, searchTerm = searchTerm), page)
+        }
 
-            // Store session data
-            playerPages[player.name] = page
-            playerSessions[player.name] = PaginationSession(SessionType.SEARCH, searchTerm = searchTerm)
-
-            val startIndex = page * ITEMS_PER_PAGE
-            val endIndex = minOf(startIndex + ITEMS_PER_PAGE, items.size)
-
-            items.subList(startIndex, endIndex).forEachIndexed { index, auctionItem ->
-                val displayItem = createAuctionDisplayItem(auctionItem, player, plugin)
-                inventory.setItem(index, displayItem)
+        private fun showPage(player: Player, plugin: Main, session: PaginationSession, page: Int) {
+            val auctions = plugin.auctionManager
+            fun label(key: String) = plugin.langManager.getMessage(player, key)
+            val (title, items) = when (session.type) {
+                SessionType.MAIN -> getCategoryDisplayName(session.category, plugin, player) to
+                    auctions.getActiveListings(session.category)
+                SessionType.SEARCH -> "${label("ui.search_results")}: ${session.searchTerm}" to
+                    auctions.getActiveListings(searchTerm = session.searchTerm)
+                SessionType.MY_LISTINGS -> label("ui.your_auctions") to auctions.getPlayerListings(player.uniqueId)
+                SessionType.MY_BIDS -> label("ui.my_bids") to auctions.getPlayerBids(player.uniqueId)
             }
-
-            // Add navigation buttons (sub-page style: pagination + back)
-            addSubPageNavigationButtons(inventory, plugin, player, page, items.size)
-
+            val window = PageWindow(items.size, page)
+            val visible = items.subList(window.start, window.end)
+            val holder = AuctionInventory(player.uniqueId, session, window.page, visible.map { it.id })
+            val inventory = Bukkit.createInventory(holder, 54, "§6$title")
+            holder.contents = inventory
+            visible.forEachIndexed { slot, item ->
+                val display = if (session.type == SessionType.MY_BIDS) createBidDisplayItem(item, player, plugin)
+                    else createAuctionDisplayItem(item, player, plugin)
+                inventory.setItem(slot, display)
+            }
+            addSubPageNavigationButtons(inventory, plugin, player, window.page, items.size)
             player.openInventory(inventory)
         }
 
@@ -96,139 +79,66 @@ class AuctionUI : Listener {
             }
         }
         
-        private fun createAuctionDisplayItem(auctionItem: AuctionItem, player: Player, plugin: Main): ItemStack {
-            val displayItem = auctionItem.itemStack.clone()
-            val originalMeta = auctionItem.itemStack.itemMeta!!
-            val meta = displayItem.itemMeta!!
-            
-            // Official item name (generated from the Material name)
-            val officialName = displayItem.type.name.replace("_", " ").lowercase()
-                .split(" ").joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
-            
-            // Display name (use the original custom name if present, otherwise the official name)
-            val displayName = if (originalMeta.hasDisplayName()) {
-                originalMeta.displayName!!
-            } else {
-                officialName
+        private val materialNames = java.util.EnumMap<Material, String>(Material::class.java)
+
+        internal fun createAuctionDisplayItem(
+            auctionItem: AuctionItem, player: Player, plugin: Main, myBid: Boolean = false
+        ): ItemStack {
+            val display = auctionItem.itemStack.clone()
+            val meta = display.itemMeta ?: return display
+            val officialName = materialNames.getOrPut(display.type) {
+                display.type.name.lowercase().split('_').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
             }
-            
-            meta.setDisplayName("§6$displayName")
-            
-            val lore = mutableListOf<String>()
-            lore.add("§7Item name: §f$officialName")
-            if (originalMeta.hasDisplayName()) {
-                lore.add("§7Custom name: §f${originalMeta.displayName}")
-            }
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.seller")}: §f${auctionItem.sellerName}")
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.current_bid")}: §a${ItemUtils.formatPriceWithCurrency(auctionItem.currentPrice, plugin.getEconomyProvider(), plugin)}")
-            
-            if (auctionItem.buyoutPrice != null) {
-                lore.add("§7${plugin.langManager.getMessage(player, "ui.buyout_price")}: §e${ItemUtils.formatPriceWithCurrency(auctionItem.buyoutPrice, plugin.getEconomyProvider(), plugin)}")
-            }
-            
-            lore.add("§7Quantity: §f${auctionItem.quantity}")
-            lore.add("§7Expires: §f${ItemUtils.formatDate(auctionItem.expiresAt, plugin)}")
-            val timeRemaining = ItemUtils.formatTimeRemaining(auctionItem.expiresAt, plugin.langManager, player)
-            lore.add("§7${plugin.langManager.getMessage(player, "time.remaining", timeRemaining)}")
-            lore.add("")
-            // Check if this is the player's own item
-            if (auctionItem.sellerUuid == player.uniqueId) {
-                lore.add("§c${plugin.langManager.getMessage(player, "ui.click_to_cancel")}")
-                lore.add("§7${plugin.langManager.getMessage(player, "ui.cancel_warning")}")
-            } else {
-                lore.add("§e${plugin.langManager.getMessage(player, "ui.click_to_bid")}")
-                if (auctionItem.buyoutPrice != null) {
-                    lore.add("§e${plugin.langManager.getMessage(player, "ui.click_to_buyout")}")
+            val customName = if (meta.hasDisplayName()) meta.displayName else null
+            meta.setDisplayName("§6${customName ?: officialName}")
+
+            val economy = plugin.getEconomyProvider()
+            fun price(amount: Long) = ItemUtils.formatPriceWithCurrency(amount, economy, plugin)
+            fun label(key: String) = plugin.langManager.getMessage(player, key)
+            meta.lore = buildList {
+                add("§7Item name: §f$officialName")
+                if (customName != null) add("§7Custom name: §f$customName")
+                add("§7${label("ui.seller")}: §f${auctionItem.sellerName}")
+                add("§7${label("ui.current_bid")}: §a${price(auctionItem.currentPrice)}")
+                if (myBid && auctionItem.playerBidAmount != null) {
+                    add("§7${label("ui.your_bid")}: §e${price(auctionItem.playerBidAmount)}")
+                    if (auctionItem.playerBidAmount == auctionItem.currentPrice) add("§a${label("ui.winning_bid")}")
+                    else add("§c${label("ui.outbid")}")
                 }
+                auctionItem.buyoutPrice?.let { add("§7${label("ui.buyout_price")}: §e${price(it)}") }
+                add("§7Quantity: §f${auctionItem.quantity}")
+                add("§7Expires: §f${ItemUtils.formatDate(auctionItem.expiresAt, plugin)}")
+                val remaining = ItemUtils.formatTimeRemaining(auctionItem.expiresAt, plugin.langManager, player)
+                add("§7${plugin.langManager.getMessage(player, "time.remaining", remaining)}")
+                add("")
+                when {
+                    myBid -> {
+                        add("§e${label("ui.click_to_change_bid")}")
+                        add("§c${label("ui.right_click_to_cancel_bid")}")
+                        add("§7${label("ui.cancel_bid_warning")}")
+                    }
+                    auctionItem.sellerUuid == player.uniqueId -> {
+                        add("§c${label("ui.click_to_cancel")}")
+                        add("§7${label("ui.cancel_warning")}")
+                    }
+                    else -> {
+                        add("§e${label("ui.click_to_bid")}")
+                        if (auctionItem.buyoutPrice != null) add("§e${label("ui.click_to_buyout")}")
+                    }
+                }
+                add("")
+                add("§8ID: ${auctionItem.id}")
             }
-            lore.add("")
-            lore.add("§8ID: ${auctionItem.id}")
-            
-            meta.lore = lore
-            displayItem.itemMeta = meta
-            
-            return displayItem
+            display.itemMeta = meta
+            return display
         }
         
         fun openMyBidsUI(player: Player, plugin: Main, page: Int = 0) {
-            val title = plugin.langManager.getMessage(player, "ui.my_bids")
-            val inventory = Bukkit.createInventory(null, 54, "§6$title")
-            val myBids = plugin.auctionManager.getPlayerBids(player.uniqueId)
-
-            // Store session data
-            playerPages[player.name] = page
-            playerSessions[player.name] = PaginationSession(SessionType.MY_LISTINGS)
-
-            val startIndex = page * ITEMS_PER_PAGE
-            val endIndex = minOf(startIndex + ITEMS_PER_PAGE, myBids.size)
-
-            myBids.subList(startIndex, endIndex).forEachIndexed { index, auctionItem ->
-                val displayItem = createBidDisplayItem(auctionItem, player, plugin)
-                inventory.setItem(index, displayItem)
-            }
-
-            addSubPageNavigationButtons(inventory, plugin, player, page, myBids.size)
-
-            player.openInventory(inventory)
+            showPage(player, plugin, PaginationSession(SessionType.MY_BIDS), page)
         }
-        
+
         private fun createBidDisplayItem(auctionItem: AuctionItem, player: Player, plugin: Main): ItemStack {
-            val displayItem = auctionItem.itemStack.clone()
-            val originalMeta = auctionItem.itemStack.itemMeta!!
-            val meta = displayItem.itemMeta!!
-            
-            // Official item name (generated from the Material name)
-            val officialName = displayItem.type.name.replace("_", " ").lowercase()
-                .split(" ").joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
-            
-            // Display name (use the original custom name if present, otherwise the official name)
-            val displayName = if (originalMeta.hasDisplayName()) {
-                originalMeta.displayName!!
-            } else {
-                officialName
-            }
-            
-            meta.setDisplayName("§6$displayName")
-            
-            val lore = mutableListOf<String>()
-            lore.add("§7Item name: §f$officialName")
-            if (originalMeta.hasDisplayName()) {
-                lore.add("§7Custom name: §f${originalMeta.displayName}")
-            }
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.seller")}: §f${auctionItem.sellerName}")
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.current_bid")}: §a${ItemUtils.formatPriceWithCurrency(auctionItem.currentPrice, plugin.getEconomyProvider(), plugin)}")
-            
-            // Show player's bid amount
-            if (auctionItem.playerBidAmount != null) {
-                lore.add("§7${plugin.langManager.getMessage(player, "ui.your_bid")}: §e${ItemUtils.formatPriceWithCurrency(auctionItem.playerBidAmount, plugin.getEconomyProvider(), plugin)}")
-                
-                // Show if player is winning or losing
-                if (auctionItem.playerBidAmount == auctionItem.currentPrice) {
-                    lore.add("§a${plugin.langManager.getMessage(player, "ui.winning_bid")}")
-                } else {
-                    lore.add("§c${plugin.langManager.getMessage(player, "ui.outbid")}")
-                }
-            }
-            
-            if (auctionItem.buyoutPrice != null) {
-                lore.add("§7${plugin.langManager.getMessage(player, "ui.buyout_price")}: §e${ItemUtils.formatPriceWithCurrency(auctionItem.buyoutPrice, plugin.getEconomyProvider(), plugin)}")
-            }
-            
-            lore.add("§7Quantity: §f${auctionItem.quantity}")
-            lore.add("§7Expires: §f${ItemUtils.formatDate(auctionItem.expiresAt, plugin)}")
-            val timeRemaining = ItemUtils.formatTimeRemaining(auctionItem.expiresAt, plugin.langManager, player)
-            lore.add("§7${plugin.langManager.getMessage(player, "time.remaining", timeRemaining)}")
-            lore.add("")
-            lore.add("§e${plugin.langManager.getMessage(player, "ui.click_to_change_bid")}")
-            lore.add("§c${plugin.langManager.getMessage(player, "ui.right_click_to_cancel_bid")}")
-            lore.add("§7${plugin.langManager.getMessage(player, "ui.cancel_bid_warning")}")
-            lore.add("")
-            lore.add("§8ID: ${auctionItem.id}")
-            
-            meta.lore = lore
-            displayItem.itemMeta = meta
-            
-            return displayItem
+            return createAuctionDisplayItem(auctionItem, player, plugin, myBid = true)
         }
 
         private fun addSubPageNavigationButtons(inventory: Inventory, plugin: Main, player: Player, currentPage: Int, totalItems: Int) {
@@ -279,231 +189,88 @@ class AuctionUI : Listener {
         }
     }
 
+    internal class PageWindow(size: Int, requested: Int) {
+        val page = requested.coerceIn(0, (size - 1).coerceAtLeast(0) / ITEMS_PER_PAGE)
+        val start = page * ITEMS_PER_PAGE
+        val end = start + minOf(ITEMS_PER_PAGE, size - start)
+    }
+
+    internal class AuctionInventory(
+        val owner: UUID, val session: PaginationSession, val page: Int, val auctionIds: List<Int>
+    ) : InventoryHolder {
+        lateinit var contents: Inventory
+        override fun getInventory(): Inventory = contents
+
+        fun canUse(player: Player, plugin: Main): Boolean {
+            if (!player.isOnline || player.openInventory.topInventory.holder !== this) return false
+            if (plugin.getCommand("auction")?.testPermissionSilent(player) == true) return true
+            player.closeInventory()
+            plugin.langManager.sendErrorMessage(player, "command.no_permission")
+            return false
+        }
+    }
+
+    fun openMyListingsUI(player: Player, plugin: Main, page: Int = 0) {
+        showPage(player, plugin, PaginationSession(SessionType.MY_LISTINGS), page)
+    }
+
     @EventHandler
+    fun onInventoryDrag(event: InventoryDragEvent) {
+        val top = event.view.topInventory
+        if (top.holder is AuctionInventory && event.rawSlots.any { it in 0 until top.size }) {
+            event.isCancelled = true
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
     fun onInventoryClick(event: InventoryClickEvent) {
-        val player = event.whoClicked as? Player ?: return
-        val title = event.view.title
-        val plugin = Main.instance
-
-        // Check if this is one of our auction UIs
-        val searchResultsTitle = plugin.langManager.getMessage(player, "ui.search_results")
-        val yourAuctionsTitle = plugin.langManager.getMessage(player, "ui.your_auctions")
-        val myBidsTitle = plugin.langManager.getMessage(player, "ui.my_bids")
-        val mailboxTitle = plugin.langManager.getMessage(player, "ui.mailbox")
-
-        // Check if title matches a category page
-        val isCategoryPage = AuctionCategory.values()
-            .any { title.contains(getCategoryDisplayName(it, plugin, player)) }
-
-        val isAuctionUI = title.startsWith(SEARCH_TITLE) ||
-                         title.contains(searchResultsTitle) ||
-                         title.contains(yourAuctionsTitle) ||
-                         title.contains(myBidsTitle) ||
-                         title.contains(mailboxTitle) ||
-                         isCategoryPage
-
-        if (!isAuctionUI) return
-
+        val holder = event.view.topInventory.holder as? AuctionInventory ?: return
         event.isCancelled = true
-        if (!plugin.checkAuctionAccess(player)) return
+        val player = event.whoClicked as? Player ?: return
+        val slot = event.rawSlot
+        if (player.uniqueId != holder.owner || slot !in 0 until event.view.topInventory.size || event.currentItem == null) return
+        if (!event.isLeftClick && !event.isRightClick) return
+        val plugin = Main.instance
+        val rightClick = event.isRightClick
 
-        val clickedItem = event.currentItem ?: return
-
-        when {
-            isCategoryPage -> handleSubPageClick(player, event.rawSlot, clickedItem, plugin, event.isRightClick)
-            title.startsWith(SEARCH_TITLE) || title.contains(searchResultsTitle) -> handleSubPageClick(player, event.rawSlot, clickedItem, plugin, event.isRightClick)
-            title.contains(yourAuctionsTitle) -> handleSubPageClick(player, event.rawSlot, clickedItem, plugin, event.isRightClick, isMyListings = true)
-            title.contains(myBidsTitle) -> handleMyBidsClick(player, event.rawSlot, clickedItem, plugin, event.isRightClick)
-            title.contains(mailboxTitle) -> handleMailBoxClick(player, clickedItem, plugin)
-        }
-    }
-
-    private fun handlePaginationClick(player: Player, clickedItem: ItemStack, plugin: Main) {
-        val displayName = clickedItem.itemMeta?.displayName ?: ""
-        val currentPage = playerPages[player.name] ?: 0
-        val session = playerSessions[player.name] ?: return
-
-        val newPage = when {
-            displayName.contains(plugin.langManager.getMessage(player, "ui.previous_page")) -> currentPage - 1
-            displayName.contains(plugin.langManager.getMessage(player, "ui.next_page")) -> currentPage + 1
-            else -> return
-        }
-
-        when (session.type) {
-            SessionType.MAIN -> {
-                openCategoryUI(player, plugin, session.category, newPage)
-            }
-            SessionType.SEARCH -> session.searchTerm?.let { openSearchUI(player, plugin, it, newPage) }
-            SessionType.MY_LISTINGS -> openMyListingsUI(player, plugin, newPage)
-        }
-    }
-    
-    private fun handleSubPageClick(player: Player, slot: Int, clickedItem: ItemStack, plugin: Main, isRightClick: Boolean, isMyListings: Boolean = false) {
-        when (slot) {
-            in 0..35 -> {
-                if (isMyListings) {
-                    handleMyListingsItemClick(player, clickedItem, plugin)
-                } else {
-                    handleAuctionItemClick(player, clickedItem, plugin, isRightClick)
+        // Inventory transitions must happen after the click event. Ignore stale clicks.
+        plugin.server.scheduler.runTask(plugin, Runnable {
+            if (!holder.canUse(player, plugin)) return@Runnable
+            when (slot) {
+                48 -> showPage(player, plugin, holder.session, holder.page - 1)
+                50 -> showPage(player, plugin, holder.session, holder.page + 1)
+                53 -> openMainUI(player, plugin)
+                else -> holder.auctionIds.getOrNull(slot)?.let { id ->
+                    player.closeInventory()
+                    selectAuction(player, plugin, holder, id, rightClick)
                 }
             }
-            48, 50 -> handlePaginationClick(player, clickedItem, plugin) // Prev/Next
-            49 -> return // Page info
-            53 -> openMainUI(player, plugin) // Back
-        }
+        })
     }
 
-    private fun handleAuctionItemClick(player: Player, clickedItem: ItemStack, plugin: Main, isRightClick: Boolean) {
-        val meta = clickedItem.itemMeta ?: return
-        val lore = meta.lore ?: return
-
-        val auctionId = findAuctionItemId(lore)
-
-        if (auctionId <= 0) {
+    private fun selectAuction(player: Player, plugin: Main, holder: AuctionInventory, id: Int, rightClick: Boolean) {
+        val changing = holder.session.type == SessionType.MY_BIDS
+        if (changing && rightClick) {
+            plugin.auctionManager.cancelPlayerBid(player, id)
+            openMyBidsUI(player, plugin, holder.page)
             return
         }
 
-        player.closeInventory()
-
-        // Get fresh auction data from database instead of relying on lore
-        plugin.server.scheduler.runTaskAsynchronously(plugin, Runnable {
-            val auctionInfo = plugin.auctionManager.getAuctionInfo(auctionId)
-
-            plugin.server.scheduler.runTask(plugin, Runnable {
-                if (auctionInfo == null) {
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.item_not_found")}")
-                    return@Runnable
-                }
-
-                // Check if this is the player's own item
-                if (auctionInfo.sellerUuid == player.uniqueId) {
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "ui.confirm_cancel")}")
-                    player.sendMessage("§7${plugin.langManager.getMessage(player, "ui.type_confirm_cancel")}")
-                    plugin.bidHandler.startCancellation(player, auctionId)
-                    return@Runnable
-                }
-
-                val buyoutPrice = auctionInfo.buyoutPrice
-
-                if (isRightClick && buyoutPrice != null) {
-                    player.sendMessage("§eBuyout price: ${ItemUtils.formatPriceWithCurrency(buyoutPrice, plugin.getEconomyProvider(), plugin)}")
-                    player.sendMessage("§eUse '/ah confirm' to complete your purchase.")
-                    plugin.bidHandler.startBuyout(player, auctionId, buyoutPrice)
-                } else {
-                    BidDialog.open(player, plugin, auctionInfo)
-                }
-            })
-        })
-    }
-    
-    fun openMyListingsUI(player: Player, plugin: Main, page: Int = 0) {
-        val title = plugin.langManager.getMessage(player, "ui.your_auctions")
-        val inventory = Bukkit.createInventory(null, 54, "§6$title")
-        val myItems = plugin.auctionManager.getPlayerListings(player.uniqueId)
-
-        // Store session data
-        playerPages[player.name] = page
-        playerSessions[player.name] = PaginationSession(SessionType.MY_LISTINGS)
-
-        val startIndex = page * ITEMS_PER_PAGE
-        val endIndex = minOf(startIndex + ITEMS_PER_PAGE, myItems.size)
-
-        myItems.subList(startIndex, endIndex).forEachIndexed { index, auctionItem ->
-            val displayItem = createAuctionDisplayItem(auctionItem, player, plugin)
-            inventory.setItem(index, displayItem)
-        }
-
-        addSubPageNavigationButtons(inventory, plugin, player, page, myItems.size)
-
-        player.openInventory(inventory)
-    }
-    
-    private fun handleMyListingsItemClick(player: Player, clickedItem: ItemStack, plugin: Main) {
-        val meta = clickedItem.itemMeta ?: return
-        val lore = meta.lore ?: return
-        val auctionId = findAuctionItemId(lore)
-        if (auctionId <= 0) return
-
-        player.closeInventory()
-
-        plugin.server.scheduler.runTaskAsynchronously(plugin, Runnable {
-            val auctionInfo = plugin.auctionManager.getAuctionInfo(auctionId)
-
-            plugin.server.scheduler.runTask(plugin, Runnable {
-                if (auctionInfo == null) {
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.item_not_found")}")
-                    return@Runnable
-                }
-
-                if (auctionInfo.sellerUuid == player.uniqueId) {
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "ui.confirm_cancel")}")
-                    player.sendMessage("§7${plugin.langManager.getMessage(player, "ui.type_confirm_cancel")}")
-                    plugin.bidHandler.startCancellation(player, auctionId)
-                } else {
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.not_your_auction")}")
-                }
-            })
-        })
-    }
-
-    private fun handleMyBidsClick(player: Player, slot: Int, clickedItem: ItemStack, plugin: Main, isRightClick: Boolean) {
-        when (slot) {
-            in 0..35 -> handleMyBidsItemClick(player, clickedItem, plugin, isRightClick)
-            48, 50 -> handlePaginationClick(player, clickedItem, plugin)
-            49 -> return // Page info
-            53 -> openMainUI(player, plugin) // Back
-        }
-    }
-
-    private fun handleMyBidsItemClick(player: Player, clickedItem: ItemStack, plugin: Main, isRightClick: Boolean) {
-        val meta = clickedItem.itemMeta ?: return
-        val lore = meta.lore ?: return
-        val auctionId = findAuctionItemId(lore)
-        if (auctionId <= 0) return
-
-        player.closeInventory()
-
-        if (isRightClick) {
-            player.sendMessage("§e${plugin.langManager.getMessage(player, "auction.cancelling_bid")}...")
-
-            plugin.server.scheduler.runTaskAsynchronously(plugin, Runnable {
-                plugin.auctionManager.cancelPlayerBid(player, auctionId)
-
-                plugin.server.scheduler.runTask(plugin, Runnable {
-                    openMyBidsUI(player, plugin)
-                })
-            })
-        } else {
-            plugin.server.scheduler.runTaskAsynchronously(plugin, Runnable {
-                val auctionInfo = plugin.auctionManager.getAuctionInfo(auctionId, player.uniqueId)
-
-                plugin.server.scheduler.runTask(plugin, Runnable {
-                    if (auctionInfo != null) {
-                        BidDialog.open(player, plugin, auctionInfo, changing = true)
-                    } else {
-                        player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.item_not_found")}")
-                        openMyBidsUI(player, plugin)
-                    }
-                })
-            })
-        }
-    }
-    
-    
-    private fun handleMailBoxClick(player: Player, clickedItem: ItemStack, plugin: Main) {
-        if (plugin.mailManager.handleMailBoxClick(player, clickedItem)) {
-            // Back button was clicked - return to main menu
-            openMainUI(player, plugin)
-        }
-    }
-    
-    private fun findAuctionItemId(lore: List<String>): Int {
-        return try {
-            val idLine = lore.find { it.startsWith("§8ID: ") }
-            val idString = idLine?.replace("§8ID: ", "")?.trim()
-            idString?.toIntOrNull() ?: 0
-        } catch (e: Exception) {
-            0
+        val auction = plugin.auctionManager.getAuctionInfo(id, if (changing) player.uniqueId else null)
+        when {
+            auction == null -> plugin.langManager.sendErrorMessage(player, "auction.item_not_found")
+            changing -> BidDialog.open(player, plugin, auction, changing = true)
+            auction.sellerUuid == player.uniqueId -> {
+                plugin.langManager.sendErrorMessage(player, "ui.confirm_cancel")
+                player.sendMessage("§7${plugin.langManager.getMessage(player, "ui.type_confirm_cancel")}")
+                plugin.bidHandler.startCancellation(player, id)
+            }
+            rightClick && auction.buyoutPrice != null -> {
+                val price = ItemUtils.formatPriceWithCurrency(auction.buyoutPrice, plugin.getEconomyProvider(), plugin)
+                plugin.langManager.sendInfoMessage(player, "ui.confirm_buyout", price)
+                plugin.bidHandler.startBuyout(player, id, auction.buyoutPrice)
+            }
+            else -> BidDialog.open(player, plugin, auction)
         }
     }
 }

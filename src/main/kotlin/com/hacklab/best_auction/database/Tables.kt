@@ -14,7 +14,7 @@ object AuctionItems : IntIdTable("auction_items") {
     val currentPrice = long("current_price")
     val category = varchar("category", 50)
     val listingFee = long("listing_fee")
-    val createdAt = datetime("created_at").default(LocalDateTime.now())
+    val createdAt = datetime("created_at").clientDefault { LocalDateTime.now() }
     val expiresAt = datetime("expires_at")
     val isActive = bool("is_active").default(true)
     val isSold = bool("is_sold").default(false)
@@ -26,7 +26,7 @@ object Bids : IntIdTable("bids") {
     val bidderUuid = varchar("bidder_uuid", 36)
     val bidderName = varchar("bidder_name", 16)
     val bidAmount = long("bid_amount")
-    val createdAt = datetime("created_at").default(LocalDateTime.now())
+    val createdAt = datetime("created_at").clientDefault { LocalDateTime.now() }
 }
 
 object MailBox : IntIdTable("mailbox") {
@@ -34,7 +34,7 @@ object MailBox : IntIdTable("mailbox") {
     val playerName = varchar("player_name", 16)
     val itemData = text("item_data")
     val reason = varchar("reason", 100)
-    val createdAt = datetime("created_at").default(LocalDateTime.now())
+    val createdAt = datetime("created_at").clientDefault { LocalDateTime.now() }
     val isCollected = bool("is_collected").default(false)
 }
 
@@ -59,7 +59,7 @@ object CloudSyncStatus : IntIdTable("cloud_sync_status") {
     val syncedBids = integer("synced_bids").default(0)
     val status = varchar("status", 20).default("pending") // 'pending', 'in_progress', 'completed', 'failed'
     val errorMessage = text("error_message").nullable()
-    val createdAt = datetime("created_at").default(LocalDateTime.now())
+    val createdAt = datetime("created_at").clientDefault { LocalDateTime.now() }
 }
 
 /**
@@ -70,4 +70,12 @@ object PlayerBalances : IntIdTable("player_balances") {
     val playerName = varchar("player_name", 16)
     val balance = long("balance").default(0)
     val updatedAt = datetime("updated_at").default(LocalDateTime.now())
+}
+/** Settlement credits are retained until the economy confirms payment. */
+internal object AuctionCredits : IntIdTable("auction_credits") {
+    val auctionId = integer("auction_id")
+    val recipient = varchar("recipient", 36)
+    val provider = text("provider").nullable()
+    val amount = long("amount")
+    val processing = bool("processing").default(false)
 }

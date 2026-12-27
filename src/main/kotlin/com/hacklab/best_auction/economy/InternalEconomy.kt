@@ -6,6 +6,7 @@ import org.bukkit.OfflinePlayer
 import org.bukkit.entity.Player
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.plus
 import org.jetbrains.exposed.sql.transactions.transaction
 import java.text.NumberFormat
 import java.time.LocalDateTime
@@ -33,11 +34,11 @@ class InternalEconomy(private val plugin: Main) : EconomyProvider {
     }
 
     override fun has(player: Player, amount: Double): Boolean {
-        return getBalance(player) >= amount
+        return validAmount(amount) && getBalance(player) >= amount
     }
 
     override fun has(player: OfflinePlayer, amount: Double): Boolean {
-        return getBalance(player) >= amount
+        return validAmount(amount) && getBalance(player) >= amount
     }
 
     override fun hasAccount(player: Player): Boolean {
@@ -57,26 +58,8 @@ class InternalEconomy(private val plugin: Main) : EconomyProvider {
     }
 
     override fun withdrawPlayer(player: OfflinePlayer, amount: Double): Boolean {
-        val uuid = player.uniqueId.toString()
-        val amountLong = amount.toLong()
-
-        return transaction {
-            ensureAccount(player)
-
-            val currentBalance = PlayerBalances.select { PlayerBalances.playerUuid eq uuid }
-                .map { it[PlayerBalances.balance] }
-                .firstOrNull() ?: 0L
-
-            if (currentBalance < amountLong) {
-                return@transaction false
-            }
-
-            PlayerBalances.update({ PlayerBalances.playerUuid eq uuid }) {
-                it[balance] = currentBalance - amountLong
-                it[updatedAt] = LocalDateTime.now()
-            }
-            true
-        }
+        if (!validAmount(amount)) return false
+        return adjust(player, -amount.toLong())
     }
 
     override fun depositPlayer(player: Player, amount: Double): Boolean {
@@ -84,22 +67,31 @@ class InternalEconomy(private val plugin: Main) : EconomyProvider {
     }
 
     override fun depositPlayer(player: OfflinePlayer, amount: Double): Boolean {
-        val uuid = player.uniqueId.toString()
-        val amountLong = amount.toLong()
+        if (!validAmount(amount)) return false
+        return adjust(player, amount.toLong())
+    }
 
-        return transaction {
-            ensureAccount(player)
+    private fun validAmount(amount: Double) =
+        amount >= 0 && amount < Long.MAX_VALUE.toDouble() && amount % 1.0 == 0.0
 
-            val currentBalance = PlayerBalances.select { PlayerBalances.playerUuid eq uuid }
-                .map { it[PlayerBalances.balance] }
-                .firstOrNull() ?: 0L
+    private fun adjust(player: OfflinePlayer, delta: Long): Boolean = transaction {
+        ensureAccount(player)
+        PlayerBalances.update({
+            val safe = if (delta < 0) PlayerBalances.balance greaterEq -delta
+                else PlayerBalances.balance lessEq (Long.MAX_VALUE - delta)
+            (PlayerBalances.playerUuid eq player.uniqueId.toString()) and safe
+        }) {
+            it[balance] = balance + delta
+            it[updatedAt] = LocalDateTime.now()
+        } == 1
+    }
 
-            PlayerBalances.update({ PlayerBalances.playerUuid eq uuid }) {
-                it[balance] = currentBalance + amountLong
-                it[updatedAt] = LocalDateTime.now()
-            }
-            true
+    internal fun transferBalance(from: Player, to: Player, amount: Long): Boolean = transaction {
+        if (!adjust(from, -amount) || !adjust(to, amount)) {
+            rollback()
+            return@transaction false
         }
+        true
     }
 
     override fun getBalance(player: Player): Double {
@@ -122,6 +114,7 @@ class InternalEconomy(private val plugin: Main) : EconomyProvider {
      * Set a player's balance (for administrators)
      */
     fun setBalance(player: OfflinePlayer, amount: Long): Boolean {
+        if (amount < 0) return false
         val uuid = player.uniqueId.toString()
 
         return transaction {

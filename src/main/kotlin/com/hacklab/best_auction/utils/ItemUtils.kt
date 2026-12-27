@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.util.*
 
 object ItemUtils {
+    internal const val MAX_AMOUNT = 9_007_199_254_740_991L
     
     fun serializeItemStack(item: ItemStack): String {
         return try {
@@ -23,13 +24,14 @@ object ItemUtils {
         }
     }
     
+    private val restoredItems = ItemCache { data ->
+        val bytes = Base64.getDecoder().decode(data)
+        BukkitObjectInputStream(ByteArrayInputStream(bytes)).use { it.readObject() as? ItemStack }
+    }
+
     fun deserializeItemStack(data: String): ItemStack? {
         return try {
-            val inputStream = ByteArrayInputStream(Base64.getDecoder().decode(data))
-            val dataInput = BukkitObjectInputStream(inputStream)
-            val item = dataInput.readObject() as ItemStack
-            dataInput.close()
-            item
+            restoredItems.restore(data)
         } catch (e: Exception) {
             null
         }
@@ -135,29 +137,28 @@ object ItemUtils {
         }
     }
     
+    private val amountPattern = Regex(
+        """\+?((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,3}(?: [0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+) *([kKmMbB]?)"""
+    )
+
     fun parseAmount(input: String): Long? {
-        val cleanInput = input.replace(",", "").replace(" ", "").lowercase()
-        
-        return when {
-            cleanInput.endsWith("k") -> {
-                val number = cleanInput.dropLast(1).toDoubleOrNull()
-                if (number != null && number >= 0) (number * 1000).toLong() else null
-            }
-            cleanInput.endsWith("m") -> {
-                val number = cleanInput.dropLast(1).toDoubleOrNull()
-                if (number != null && number >= 0) (number * 1000000).toLong() else null
-            }
-            cleanInput.endsWith("b") -> {
-                val number = cleanInput.dropLast(1).toDoubleOrNull()
-                if (number != null && number >= 0) (number * 1000000000).toLong() else null
-            }
-            else -> {
-                val number = cleanInput.toLongOrNull()
-                if (number != null && number >= 0) number else null
-            }
+        if (input.length > 64) return null
+        val (number, suffix) = amountPattern.matchEntire(input.trim())?.destructured ?: return null
+        val places = when (suffix.lowercase()) {
+            "k" -> 3
+            "m" -> 6
+            "b" -> 9
+            else -> 0
+        }
+        val value = number.replace(",", "").replace(" ", "").toBigDecimalOrNull() ?: return null
+        return try {
+            // All economy providers receive a Double. Keep every whole-unit difference exact.
+            value.movePointRight(places).longValueExact().takeIf { it <= MAX_AMOUNT }
+        } catch (_: ArithmeticException) {
+            null
         }
     }
-    
+
     fun formatTimeRemaining(expiresAt: java.time.LocalDateTime, langManager: com.hacklab.best_auction.utils.LangManager, player: org.bukkit.entity.Player): String {
         val now = java.time.LocalDateTime.now()
         val duration = java.time.Duration.between(now, expiresAt)
