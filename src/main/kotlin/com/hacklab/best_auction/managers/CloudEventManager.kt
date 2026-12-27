@@ -303,19 +303,22 @@ class CloudEventManager(private val plugin: Main) {
     }
     
     private fun performBatchSync(syncType: String): SyncResult {
+        var totalSyncedAuctions = 0
+        var totalSyncedBids = 0
         return try {
             val auctions = getAllActiveAuctions()
             val batchSize = plugin.config.getInt("cloud.sync.batch_size", 50)
             val batchDelay = plugin.config.getLong("cloud.sync.batch_delay", 1000)
             
-            var totalSyncedAuctions = 0
-            var totalSyncedBids = 0
-            
-            auctions.chunked(batchSize).forEachIndexed { index, batch ->
+            auctions.chunked(batchSize).forEachIndexed { index, rows ->
                 if (index > 0) {
                     Thread.sleep(batchDelay)
                 }
                 
+                // Both callers run on a worker. Never hold a SQL transaction while waiting for Paper.
+                val batch = plugin.server.scheduler.callSyncMethod(plugin) {
+                    rows.map { (row, bids) -> syncItem(row, bids, ItemUtils::deserializeItemStack) }
+                }.get(30, TimeUnit.SECONDS)
                 val request = BatchSyncRequest.create(serverId, syncType, batch)
                 val success = sendBatchSync(request)
                 
@@ -330,7 +333,8 @@ class CloudEventManager(private val plugin: Main) {
             
             SyncResult(true, totalSyncedAuctions, totalSyncedBids)
         } catch (e: Exception) {
-            SyncResult(false, 0, 0, e.message)
+            if (e is InterruptedException) Thread.currentThread().interrupt()
+            SyncResult(false, totalSyncedAuctions, totalSyncedBids, e.message)
         }
     }
     
@@ -362,15 +366,14 @@ class CloudEventManager(private val plugin: Main) {
         }
     }
     
-    private fun getAllActiveAuctions(): List<AuctionSyncData> {
+    private fun getAllActiveAuctions(): List<Pair<ResultRow, List<BidSyncData>>> {
         return transaction {
             AuctionItems.select { AuctionItems.isActive eq true }
+                .andWhere { not(AuctionItems.isSold) }
                 .orderBy(AuctionItems.createdAt)
-                .mapNotNull { auctionRow ->
+                .map { auctionRow ->
+                    val auctionId = auctionRow[AuctionItems.id].value
                     try {
-                        val auctionId = auctionRow[AuctionItems.id].value
-                        val item = ItemUtils.deserializeItemStack(auctionRow[AuctionItems.itemData])
-                        
                         // Get bids for this auction if enabled
                         val bids = if (plugin.config.getBoolean("cloud.sync.include_bids", true)) {
                             Bids.select { Bids.auctionItem eq auctionId }
@@ -386,39 +389,14 @@ class CloudEventManager(private val plugin: Main) {
                         } else {
                             emptyList()
                         }
-                        
-                        AuctionSyncData(
-                            auctionId = auctionId,
-                            sellerUuid = auctionRow[AuctionItems.sellerUuid],
-                            sellerName = auctionRow[AuctionItems.sellerName],
-                            itemName = item?.itemMeta?.displayName ?: item?.type?.name ?: "Unknown",
-                            itemType = item?.type?.name ?: "UNKNOWN",
-                            quantity = auctionRow[AuctionItems.quantity],
-                            startPrice = auctionRow[AuctionItems.startPrice],
-                            buyoutPrice = auctionRow[AuctionItems.buyoutPrice],
-                            currentPrice = auctionRow[AuctionItems.currentPrice],
-                            category = auctionRow[AuctionItems.category],
-                            listingFee = auctionRow[AuctionItems.listingFee],
-                            createdAt = auctionRow[AuctionItems.createdAt].format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
-                            expiresAt = auctionRow[AuctionItems.expiresAt].format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
-                            isActive = auctionRow[AuctionItems.isActive],
-                            isSold = auctionRow[AuctionItems.isSold],
-                            bids = bids,
-                            // Add item detail fields
-                            itemLore = item?.itemMeta?.lore,
-                            itemEnchantments = item?.itemMeta?.enchants?.mapKeys { it.key.key.toString() }?.mapValues { it.value },
-                            itemData = if (item != null) ItemUtils.serializeItemStack(item) else null,
-                            itemDurability = if (item?.type?.maxDurability != 0.toShort()) item?.durability?.toInt() else null,
-                            itemCustomModelData = item?.itemMeta?.customModelData
-                        )
+                        auctionRow to bids
                     } catch (e: Exception) {
-                        plugin.logger.warning("Failed to process auction ${auctionRow[AuctionItems.id]}: ${e.message}")
-                        null
+                        throw IllegalStateException("Cannot read bids for auction $auctionId", e)
                     }
                 }
         }
     }
-    
+
     private fun getLastSyncStatus(): SyncStatusRecord? {
         return transaction {
             CloudSyncStatus.select { CloudSyncStatus.serverId eq this@CloudEventManager.serverId }
