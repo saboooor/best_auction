@@ -188,12 +188,18 @@ class AuctionCommand(private val plugin: Main) : CommandExecutor, TabCompleter {
                             sender.sendMessage(plugin.langManager.getMessage("cloud.sync_starting"))
                         }
                         
-                        plugin.cloudEventManager.performManualSync(forceFullSync).thenAccept { result ->
-                            if (result.success) {
-                                sender.sendMessage(plugin.langManager.getMessage("cloud.sync_completed", result.syncedAuctions, result.syncedBids))
-                            } else {
-                                sender.sendMessage(plugin.langManager.getMessage("cloud.sync_failed", result.errorMessage ?: "Unknown error"))
-                            }
+                        plugin.cloudEventManager.performManualSync(forceFullSync).whenComplete { result, error ->
+                            if (!plugin.isEnabled) return@whenComplete
+                            plugin.server.scheduler.runTask(plugin, Runnable {
+                                if (sender is Player && !sender.isOnline) return@Runnable
+                                val lang = plugin.langManager
+                                if (result?.success == true) {
+                                    sender.sendMessage(lang.getMessage("cloud.sync_completed", result.syncedAuctions, result.syncedBids))
+                                } else {
+                                    val reason: Any = result?.errorMessage ?: error?.message ?: lang.getMessage("general.unknown_error")
+                                    sender.sendMessage(lang.getMessage("cloud.sync_failed", reason))
+                                }
+                            })
                         }
                     }
                     "status" -> {

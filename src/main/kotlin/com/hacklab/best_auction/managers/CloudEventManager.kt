@@ -40,6 +40,8 @@ class CloudEventManager(private val plugin: Main) {
     private val validateEndpoint: String
         get() = "$baseUrl/api/auth/validate"
     
+    private val sync = CloudSync { plugin.langManager.getMessage("cloud.sync_busy") }
+
     private val syncEndpoint: String
         get() = "$baseUrl/api/sync"
     
@@ -236,16 +238,15 @@ class CloudEventManager(private val plugin: Main) {
             return CompletableFuture.completedFuture(SyncResult(false, 0, 0, "Cloud not enabled or token invalid"))
         }
         
-        plugin.logger.info("Starting initial data synchronization...")
-        
-        return CompletableFuture.supplyAsync {
+        return sync.start {
+            plugin.logger.info("Starting initial data synchronization...")
             try {
                 val lastSync = getLastSyncStatus()
                 val forceFullSync = plugin.config.getBoolean("cloud.sync.force_full_sync", false)
                 
                 if (lastSync != null && lastSync.status == "completed" && !forceFullSync) {
                     plugin.logger.info("Initial sync already completed. Use force_full_sync to override.")
-                    return@supplyAsync SyncResult(true, lastSync.syncedAuctions, lastSync.syncedBids, "Already synced")
+                    return@start SyncResult(true, lastSync.syncedAuctions, lastSync.syncedBids, "Already synced")
                 }
                 
                 // Create new sync record
@@ -290,9 +291,8 @@ class CloudEventManager(private val plugin: Main) {
         }
         
         val syncType = if (forceFullSync) "full" else "incremental"
-        plugin.logger.info("Starting manual sync ($syncType)...")
-        
-        return CompletableFuture.supplyAsync {
+        return sync.start {
+            plugin.logger.info("Starting manual sync ($syncType)...")
             performBatchSync(syncType)
         }
     }

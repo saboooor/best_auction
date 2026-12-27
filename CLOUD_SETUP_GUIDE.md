@@ -127,6 +127,9 @@ To force a full resynchronization:
 /ah cloud sync force
 ```
 
+Only one sync can run at a time, including the automatic startup sync.
+If a sync is already running, wait for it to finish before retrying the command.
+
 ## 🔍 Verify Operation
 
 1. Try listing an item:
