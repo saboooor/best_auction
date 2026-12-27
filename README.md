@@ -52,6 +52,7 @@ Language follows the client locale, falling back to the server default when unav
 ### Basic Commands
 ```
 /ah                          # Open the auction house
+/ah fee <price>              # Preview the fee for the item in hand
 /ah sell <price> [buyout]     # List an item
 /ah bid <ID> <amount>        # Bid on an item
 /ah search <keyword>         # Search for items
@@ -68,7 +69,10 @@ so there is room for one higher bid. A buyout must exceed the starting price.
 # config.yml
 auction:
   default_duration: 168      # 7 days (in hours)
-  listing_fee_rate: 0.05     # 5% fee
+  listing_fee_mode: "percentage" # Opt in to the percentage fee
+  listing_fee_rate: 0.05     # 5% of the starting price
+  min_listing_fee: 10
+  max_listing_fee: 1000
   
 ui:
   date_format: "yyyy-MM-dd"   # Date display format

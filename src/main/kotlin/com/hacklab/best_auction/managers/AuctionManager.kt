@@ -55,8 +55,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
             }
         }
         
-        val isStack = item.amount == item.maxStackSize
-        val fee = ItemUtils.calculateFee(startPrice, isStack)
+        val fee = quoteFee(player, startPrice) ?: return false
         
         val category = AuctionCategory.fromItemStack(item, plugin)
         val durationHours = plugin.config.getInt("auction.default_duration", 228)
@@ -439,6 +438,20 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 null
             }
         }
+    }
+
+    internal fun quoteFee(player: Player, price: Long): Long? {
+        val stack = player.inventory.itemInMainHand
+        if (stack.type.isAir) {
+            plugin.langManager.sendErrorMessage(player, "auction.no_item_in_hand")
+            return null
+        }
+        val fee = listingFee(plugin.config, price, stack.amount == stack.maxStackSize)
+        if (fee == null) {
+            plugin.logger.warning("Check auction.listing_fee_mode, listing_fee_rate and fee limits in config.yml")
+            plugin.langManager.sendErrorMessage(player, "auction.fee_unavailable")
+        }
+        return fee
     }
 
     // Test data generation method
