@@ -68,6 +68,7 @@ auction:
   bid_amount: "Bid amount"
   no_bid_found: "You have not bid on this item."
   bid_payment_uncertain: "We could not confirm your payment. Ask an admin to check before bidding again."
+  bid_busy: "Another action is in progress. Please try again in a moment."
   refund_busy: "A refund is in progress. Please try again later."
   refund_rejected: "The refund failed. Your bid is still in place."
   refund_uncertain: "We could not confirm your refund. Ask an admin to check it."

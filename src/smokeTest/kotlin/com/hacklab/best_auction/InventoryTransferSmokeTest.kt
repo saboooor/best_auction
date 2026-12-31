@@ -5,6 +5,7 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
 import org.mockbukkit.mockbukkit.MockBukkit
+import org.mockbukkit.mockbukkit.ServerMock
 import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
@@ -13,6 +14,7 @@ import java.util.logging.LogRecord
 import kotlin.test.*
 
 class InventoryTransferSmokeTest {
+    private lateinit var server: ServerMock
     private lateinit var plugin: Plugin
     private lateinit var seller: Player
     private lateinit var bidder: Player
@@ -20,7 +22,7 @@ class InventoryTransferSmokeTest {
 
     @BeforeTest
     fun start() {
-        val server = MockBukkit.mock()
+        server = MockBukkit.mock()
         plugin = MockBukkit.loadJar(File(System.getProperty("auction.pluginJar")))
         server.pluginManager.enablePlugin(plugin)
         seller = server.addPlayer("Seller")
@@ -47,14 +49,14 @@ class InventoryTransferSmokeTest {
 
     // Opening the bidder's account logs synchronously inside the bid transaction.
     // Dispatch a second command before the bid commits or rolls back.
-    private fun duringBid(command: String, amount: Int = 2000) {
+    private fun duringBid(command: String, amount: Int = 2000, actor: Player = seller) {
         val listing = value("SELECT id FROM auction_items WHERE is_active = 1")
         val listener = object : Handler() {
             var called = false
             override fun publish(record: LogRecord) {
                 if (called || !record.message.contains(bidder.name)) return
                 called = true
-                assertTrue(seller.performCommand(command))
+                assertTrue(actor.performCommand(command))
             }
             override fun flush() {}
             override fun close() {}
@@ -131,6 +133,20 @@ class InventoryTransferSmokeTest {
         repeat(2) { assertTrue(seller.performCommand("ah mail collect $mail")) }
         assertEquals(127, diamonds())
         assertEquals(0, value("SELECT COUNT(*) FROM mailbox WHERE is_collected = 0"))
+    }
+
+    @Test
+    fun aRejectedNestedBidCannotLeaveTheFirstBidderChargedWithoutABid() {
+        val challenger = server.addPlayer("Challenger")
+        val id = value("SELECT id FROM auction_items")
+        duringBid("ah bid $id 2000", amount = 200, actor = challenger)
+        assertEquals(800, value("SELECT balance FROM player_balances WHERE player_name = 'Bidder'"))
+        assertEquals(1, value("SELECT COUNT(*) FROM bids WHERE bidder_name = 'Bidder' AND bid_amount = 200"))
+        assertEquals(200, value("SELECT current_price FROM auction_items WHERE is_active = 1"))
+
+        assertTrue(challenger.performCommand("ah bid $id 250"))
+        assertEquals(750, value("SELECT balance FROM player_balances WHERE player_name = 'Challenger'"))
+        assertEquals(2, value("SELECT COUNT(*) FROM bids"))
     }
 
     @Test

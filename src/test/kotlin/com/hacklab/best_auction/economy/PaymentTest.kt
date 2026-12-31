@@ -69,6 +69,25 @@ class PaymentTest {
     }
 
     @Test
+    fun aFailedPaymentCannotRollBackTheEnclosingBalanceChange() {
+        assertTrue(economy.setBalance(to, Long.MAX_VALUE))
+        transaction {
+            assertTrue(economy.setBalance(from, 900))
+            assertFalse(economy.transfer(from, to, 10))
+        }
+        assertEquals(900.0, economy.getBalance(from))
+    }
+
+    @Test
+    fun aNestedPaymentDoesNotContactAnExternalProvider() {
+        val provider = mock(EconomyProvider::class.java)
+        transaction {
+            assertFalse(provider.transfer(from, to, 50))
+        }
+        verifyNoInteractions(provider)
+    }
+
+    @Test
     fun externalRejectionRefundsTheSenderOnce() {
         val provider = mock(EconomyProvider::class.java)
         `when`(provider.withdrawPlayer(from, 50.0)).thenReturn(true)

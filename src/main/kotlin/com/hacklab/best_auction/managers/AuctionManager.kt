@@ -113,6 +113,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     }
     
     fun placeBid(player: Player, itemId: Int, bidAmount: Long): Boolean {
+        if (!canStartBidChange(player)) return false
         var settlement: Settlement? = null
         var withdrawn = 0L
         val applyBid: Transaction.() -> Boolean = transaction@{
@@ -313,6 +314,14 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
 
     private val creditProvider = if (economy is InternalEconomy) "internal" else "vault:${economy.name}"
 
+    // Exposed normally reuses the caller's transaction. A command dispatched
+    // by a callback must not roll it back or announce an uncommitted refund.
+    private fun canStartBidChange(player: Player): Boolean {
+        if (TransactionManager.currentOrNull() == null) return true
+        plugin.langManager.sendErrorMessage(player, "auction.bid_busy")
+        return false
+    }
+
     private fun canUseBidEconomy(player: Player, auction: ResultRow): Boolean {
         if (auction[AuctionItems.refundBidder] != null) {
             plugin.langManager.sendErrorMessage(player, "auction.refund_busy")
@@ -364,13 +373,9 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     }
     
     fun cancelPlayerBid(player: Player, auctionId: Int): Boolean {
+        if (!canStartBidChange(player)) return false
         val bidder = player.uniqueId.toString()
         val external = economy !is InternalEconomy
-        // A re-entrant Vault callback must not share an uncommitted reservation.
-        if (external && TransactionManager.currentOrNull() != null) {
-            plugin.langManager.sendErrorMessage(player, "auction.refund_busy")
-            return false
-        }
         val bidAmount = try {
             transaction {
                 // Check if the auction exists and is still active

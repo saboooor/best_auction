@@ -178,6 +178,31 @@ class BidProviderTest {
     }
 
     @Test
+    fun anInternalCancellationCannotAnnounceARefundThatCouldStillRollBack() {
+        val auctions = manager(original)
+        transaction {
+            assertFalse(auctions.cancelPlayerBid(player, this@BidProviderTest.id))
+            assertEquals(25L, Bids.selectAll().single()[Bids.bidAmount])
+            rollback()
+        }
+        assertEquals(975.0, original.getBalance(player))
+        assertTrue(auctions.cancelPlayerBid(player, id))
+        assertEquals(1000.0, original.getBalance(player))
+    }
+
+    @Test
+    fun aNestedBuyoutOrRaiseCannotContactTheExternalEconomy() {
+        val auctions = placeVaultBid()
+        transaction {
+            assertFalse(auctions.placeBid(other, this@BidProviderTest.id, 100))
+            assertFalse(auctions.placeBid(other, this@BidProviderTest.id, 50))
+            assertEquals(45L, Bids.selectAll().single()[Bids.bidAmount])
+        }
+        verify(fallback, never()).has(other, 55.0)
+        verify(fallback, never()).has(other, 5.0)
+    }
+
+    @Test
     fun nestedCancellationCannotDepositBeforeTheOuterTransactionCommits() {
         val auctions = placeVaultBid()
         transaction { assertFalse(auctions.cancelPlayerBid(other, this@BidProviderTest.id)) }

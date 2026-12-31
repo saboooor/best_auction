@@ -12,6 +12,11 @@ A sale writes the mail and outstanding payments to SQLite in one transaction.
 Both buyouts and scheduled sales use the same payment process. A rejected
 payment stays in `auction_credits` for the next expiration run.
 
+If a plugin callback tries to place a bid, buy an item, cancel a bid or send
+a player payment during another auction database transaction, the new action
+is declined. Retry after the original action finishes. This keeps the first
+action's balance change and its bid together.
+
 ## Changing economy providers
 
 The first successful bid records the economy (`internal` or `vault:<name>`) in
