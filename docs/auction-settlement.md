@@ -8,6 +8,11 @@ listing stops counting toward the seller's limit. It leaves search, category
 pages, personal listings, My Bids and active cloud snapshots immediately.
 The item and held bids stay in the database until settlement succeeds.
 
+If an item cannot be loaded, the auction refuses new bids, raises and buyouts.
+Existing bidders can still find the auction number and their bid under My Bids.
+Right-click the barrier there to cancel before the deadline. After the deadline,
+settlement waits until the item can be restored.
+
 A sale writes the mail and outstanding payments to SQLite in one transaction.
 Both buyouts and scheduled sales use the same payment process. A rejected
 payment stays in `auction_credits` for the next expiration run.

@@ -21,7 +21,14 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.*
 
-class AuctionManager(private val plugin: Main, private val economy: EconomyProvider, private val cloudEventManager: CloudEventManager) {
+class AuctionManager internal constructor(
+    private val plugin: Main,
+    private val economy: EconomyProvider,
+    private val cloudEventManager: CloudEventManager,
+    private val canRestore: (String) -> Boolean
+) {
+    constructor(plugin: Main, economy: EconomyProvider, cloudEventManager: CloudEventManager) :
+        this(plugin, economy, cloudEventManager, { ItemUtils.deserializeItemStack(it) != null })
 
     internal fun populatedCategories(): Set<String> = transaction { activeCategories() }
 
@@ -142,6 +149,11 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 return@transaction false
             }
             
+            // A command or an old dialog can still refer to an item missing from search.
+            if (!canRestore(auctionItem[AuctionItems.itemData])) {
+                plugin.langManager.sendErrorMessage(player, "auction.item_unavailable", itemId.toString())
+                return@transaction false
+            }
             val isBuyout = buyoutPrice != null && bidAmount >= buyoutPrice
             val displaced = if (!isBuyout && currentPrice > auctionItem[AuctionItems.startPrice] &&
                 plugin.config.getBoolean("auction.notify_on_outbid", true)
@@ -156,9 +168,6 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                     return@transaction false
                 }
                 
-                check(ItemUtils.deserializeItemStack(auctionItem[AuctionItems.itemData]) != null) {
-                    "Cannot restore item for auction $itemId"
-                }
                 settlement = settleAuction(auctionItem, creditProvider, Purchase(player.uniqueId, player.name, buyoutPrice))
                 if (amountToPay > 0 && !economy.withdrawPlayer(player, amountToPay.toDouble())) {
                     rollback()
@@ -250,7 +259,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 val row = AuctionItems.select {
                     (AuctionItems.id eq itemId) and (AuctionItems.sellerUuid eq player.uniqueId.toString()) and openAuction()
                 }.singleOrNull()
-                returnListing(row, player.uniqueId) { ItemUtils.deserializeItemStack(it) != null }
+                returnListing(row, player.uniqueId, canRestore)
             }
         } catch (e: Exception) {
             plugin.logger.warning("Failed to cancel auction $itemId: ${e.message}")
@@ -303,7 +312,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         val now = LocalDateTime.now()
         for (id in expiredAuctionIds(now)) {
             try {
-                val result = settleExpired(id, now, creditProvider) { ItemUtils.deserializeItemStack(it) != null }
+                val result = settleExpired(id, now, creditProvider, canRestore)
                 if (result != null) notifySettlement(result)
             } catch (e: Exception) {
                 plugin.logger.warning("Could not settle expired auction $id: ${e.message}")
@@ -366,9 +375,13 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     
     fun cancelAuction(player: Player, auctionId: Int): Boolean = cancelListing(player, auctionId)
 
-    fun getPlayerBids(playerUuid: UUID): List<AuctionItem> {
-        return transaction {
-            playerBidRows(playerUuid).mapNotNull { it.toAuctionItem(it[Bids.bidAmount]) }
+    fun getPlayerBids(playerUuid: UUID): List<AuctionItem> = getPlayerBids(playerUuid, null)
+
+    // My Bids can still offer cancellation when the listing itself cannot be displayed.
+    internal fun getPlayerBids(playerUuid: UUID, missingItem: ItemStack?): List<AuctionItem> = transaction {
+        playerBidRows(playerUuid).mapNotNull { row ->
+            val item = ItemUtils.deserializeItemStack(row[AuctionItems.itemData]) ?: missingItem
+            row.toAuctionItem(row[Bids.bidAmount], item)
         }
     }
     

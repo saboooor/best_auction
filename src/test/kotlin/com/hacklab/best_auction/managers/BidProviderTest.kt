@@ -54,7 +54,8 @@ class BidProviderTest {
         `when`(it.name).thenReturn(name)
     }
 
-    private fun manager(economy: EconomyProvider) = AuctionManager(plugin, economy, mock(CloudEventManager::class.java))
+    private fun manager(economy: EconomyProvider) =
+        AuctionManager(plugin, economy, mock(CloudEventManager::class.java)) { it == "original bytes" }
 
     @BeforeTest
     fun start() {
@@ -132,6 +133,23 @@ class BidProviderTest {
         `when`(fallback.has(other, 45.0)).thenReturn(true)
         `when`(fallback.withdrawPlayer(other, 45.0)).thenReturn(true)
         return manager(fallback).also { assertTrue(it.placeBid(other, id, 45)) }
+    }
+
+    @Test
+    fun unreadableItemsBlockNewChargesButDoNotBlockRefunds() {
+        val auctions = placeVaultBid()
+        transaction { AuctionItems.update { it[itemData] = "unreadable" } }
+        clearInvocations(fallback)
+
+        assertFalse(auctions.placeBid(other, id, 50))
+        assertFalse(auctions.placeBid(player, id, 100))
+        verifyNoInteractions(fallback)
+        verify(lang).sendErrorMessage(other, "auction.item_unavailable", id.toString())
+        verify(lang).sendErrorMessage(player, "auction.item_unavailable", id.toString())
+
+        `when`(fallback.depositPlayer(other, 45.0)).thenReturn(true)
+        assertTrue(auctions.cancelPlayerBid(other, id))
+        verify(fallback).depositPlayer(other, 45.0)
     }
 
     @Test

@@ -4,6 +4,8 @@ import com.hacklab.best_auction.Main
 import com.hacklab.best_auction.data.AuctionCategory
 import com.hacklab.best_auction.data.AuctionItem
 import com.hacklab.best_auction.utils.ItemUtils
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.entity.Player
@@ -52,7 +54,7 @@ class AuctionUI : Listener {
                 SessionType.SEARCH -> "${label("ui.search_results")}: ${session.searchTerm}" to
                     auctions.getActiveListings(searchTerm = session.searchTerm)
                 SessionType.MY_LISTINGS -> label("ui.your_auctions") to auctions.getPlayerListings(player.uniqueId)
-                SessionType.MY_BIDS -> label("ui.my_bids") to auctions.getPlayerBids(player.uniqueId)
+                SessionType.MY_BIDS -> label("ui.my_bids") to auctions.getPlayerBids(player.uniqueId, ItemStack.empty())
             }
             val window = PageWindow(items.size, page)
             val visible = items.subList(window.start, window.end)
@@ -138,7 +140,24 @@ class AuctionUI : Listener {
         }
 
         private fun createBidDisplayItem(auctionItem: AuctionItem, player: Player, plugin: Main): ItemStack {
-            return createAuctionDisplayItem(auctionItem, player, plugin, myBid = true)
+            if (!auctionItem.itemStack.isEmpty) {
+                return createAuctionDisplayItem(auctionItem, player, plugin, myBid = true)
+            }
+
+            val name = plugin.langManager.getMessage(player, "ui.unavailable_bid", auctionItem.id.toString())
+            val bid = checkNotNull(auctionItem.playerBidAmount)
+            val amount = ItemUtils.formatPriceWithCurrency(bid, plugin.getEconomyProvider(), plugin)
+            val label = plugin.langManager.getMessage(player, "ui.your_bid")
+            val cancel = plugin.langManager.getMessage(player, "ui.right_click_to_cancel_bid")
+            val display = ItemStack(Material.BARRIER)
+            val meta = display.itemMeta
+            meta.displayName(Component.text(name, NamedTextColor.RED))
+            meta.lore(listOf(
+                Component.text("$label: $amount", NamedTextColor.YELLOW),
+                Component.text(cancel, NamedTextColor.RED)
+            ))
+            display.itemMeta = meta
+            return display
         }
 
         private fun addSubPageNavigationButtons(inventory: Inventory, plugin: Main, player: Player, currentPage: Int, totalItems: Int) {

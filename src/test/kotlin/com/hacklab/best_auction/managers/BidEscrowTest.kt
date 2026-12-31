@@ -79,7 +79,7 @@ class BidEscrowTest {
         `when`(provider.name).thenReturn("A")
         `when`(provider.has(player, 5.0)).thenReturn(true)
         `when`(provider.withdrawPlayer(player, 5.0)).thenThrow(IllegalStateException("Disconnected"))
-        val auctions = AuctionManager(plugin, provider, mock(CloudEventManager::class.java))
+        val auctions = AuctionManager(plugin, provider, mock(CloudEventManager::class.java)) { it == "item" }
         transaction(db) { replaceBid(itemId, id.toString(), "Bidder", 25, "vault:A") { true } }
 
         assertFalse(auctions.placeBid(player, itemId, 30))

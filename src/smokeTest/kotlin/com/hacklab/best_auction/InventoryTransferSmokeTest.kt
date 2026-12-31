@@ -1,11 +1,15 @@
 package com.hacklab.best_auction
 
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Material
 import org.bukkit.entity.Player
+import org.bukkit.event.inventory.ClickType
 import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
 import org.mockbukkit.mockbukkit.MockBukkit
 import org.mockbukkit.mockbukkit.ServerMock
+import org.mockbukkit.mockbukkit.entity.PlayerMock
+import org.mockbukkit.mockbukkit.simulate.entity.PlayerSimulation
 import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
@@ -17,7 +21,7 @@ class InventoryTransferSmokeTest {
     private lateinit var server: ServerMock
     private lateinit var plugin: Plugin
     private lateinit var seller: Player
-    private lateinit var bidder: Player
+    private lateinit var bidder: PlayerMock
     private lateinit var db: Connection
 
     @BeforeTest
@@ -91,6 +95,76 @@ class InventoryTransferSmokeTest {
 
     private fun diamonds() = seller.inventory.storageContents.filterNotNull()
         .filter { it.type == Material.DIAMOND }.sumOf { it.amount }
+
+    private fun damageListing() {
+        db.createStatement().use {
+            assertEquals(1, it.executeUpdate("UPDATE auction_items SET item_data = 'unreadable', buyout_price = 250"))
+        }
+    }
+
+    @Test
+    fun anUnreadableItemCannotTakeABidOrBuyoutById() {
+        val listing = value("SELECT id FROM auction_items")
+        damageListing()
+        assertTrue(bidder.performCommand("ah balance"))
+        assertTrue(bidder.performCommand("ah search emerald"))
+        assertNull(bidder.openInventory.topInventory.getItem(0))
+
+        for (amount in listOf(150, 250)) {
+            assertTrue(bidder.performCommand("ah bid $listing $amount"))
+            assertEquals(1000, value("SELECT balance FROM player_balances WHERE player_name = 'Bidder'"))
+            assertEquals(0, value("SELECT COUNT(*) FROM bids"))
+            assertEquals(100, value("SELECT current_price FROM auction_items WHERE is_active = 1 AND bid_provider IS NULL"))
+            assertEquals(0, value("SELECT COUNT(*) FROM mailbox"))
+        }
+    }
+
+    @Test
+    fun aDamagedListingCannotTakeMoreMoneyFromAnExistingBidder() {
+        val listing = value("SELECT id FROM auction_items")
+        assertTrue(bidder.performCommand("ah bid $listing 150"))
+        damageListing()
+
+        assertTrue(bidder.performCommand("ah bid $listing 200"))
+        assertEquals(850, value("SELECT balance FROM player_balances WHERE player_name = 'Bidder'"))
+        assertEquals(150, value("SELECT bid_amount FROM bids"))
+        assertEquals(150, value("SELECT current_price FROM auction_items WHERE bid_provider = 'internal'"))
+    }
+
+    @Test
+    fun aBidderCanStillCancelFromMyBidsWhenTheItemBecomesUnreadable() {
+        val listing = value("SELECT id FROM auction_items")
+        assertTrue(bidder.performCommand("ah bid $listing 150"))
+        damageListing()
+        seller.inventory.setItemInMainHand(ItemStack(Material.DIAMOND))
+        assertTrue(seller.performCommand("ah sell 50"))
+        val other = value("SELECT id FROM auction_items WHERE id <> $listing")
+        assertTrue(bidder.performCommand("ah bid $other 75"))
+
+        // MockBukkit does not render the native main menu. Open its My Bids action in the JAR.
+        val ui = plugin.javaClass.classLoader.loadClass("com.hacklab.best_auction.ui.AuctionUI")
+            .getField("Companion").get(null)
+        ui.javaClass.getMethod("openMyBidsUI", Player::class.java, plugin.javaClass, Int::class.javaPrimitiveType)
+            .invoke(ui, bidder, plugin, 0)
+        val view = bidder.openInventory
+        assertEquals(Material.DIAMOND, view.topInventory.getItem(0)?.type)
+        val missing = assertNotNull(view.topInventory.getItem(1))
+        assertEquals(Material.BARRIER, missing.type)
+        val text = PlainTextComponentSerializer.plainText()
+        assertContains(text.serialize(assertNotNull(missing.itemMeta.displayName())), "#$listing")
+        val lore = assertNotNull(missing.itemMeta.lore()).map { text.serialize(it) }
+        assertTrue(lore.any { "150" in it })
+        assertTrue(lore.any { "Right click to cancel bid" in it })
+        repeat(2) { assertTrue(PlayerSimulation(bidder).simulateInventoryClick(view, ClickType.RIGHT, 1).isCancelled) }
+        server.scheduler.performOneTick()
+
+        assertEquals(Material.DIAMOND, bidder.openInventory.topInventory.getItem(0)?.type)
+        assertNull(bidder.openInventory.topInventory.getItem(1))
+        assertEquals(925, value("SELECT balance FROM player_balances WHERE player_name = 'Bidder'"))
+        assertEquals(other, value("SELECT auction_item_id FROM bids"))
+        assertEquals(100, value("SELECT current_price FROM auction_items WHERE is_active = 1 AND bid_provider IS NULL"))
+        assertEquals(0, value("SELECT COUNT(*) FROM mailbox"))
+    }
 
     @Test
     fun disablingThePluginClosesOnlyAuctionInventories() {
