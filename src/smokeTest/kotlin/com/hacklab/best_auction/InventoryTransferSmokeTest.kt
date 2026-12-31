@@ -1,7 +1,9 @@
 package com.hacklab.best_auction
 
+import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Material
+import org.bukkit.configuration.serialization.DelegateDeserialization
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.inventory.ItemStack
@@ -9,6 +11,7 @@ import org.bukkit.plugin.Plugin
 import org.mockbukkit.mockbukkit.MockBukkit
 import org.mockbukkit.mockbukkit.ServerMock
 import org.mockbukkit.mockbukkit.entity.PlayerMock
+import org.mockbukkit.mockbukkit.inventory.ItemStackMock
 import org.mockbukkit.mockbukkit.simulate.entity.PlayerSimulation
 import java.io.File
 import java.sql.Connection
@@ -78,9 +81,10 @@ class InventoryTransferSmokeTest {
         }
     }
 
-    private fun returnedStack(): Int {
-        seller.inventory.setItemInMainHand(ItemStack(Material.DIAMOND, 64))
+    private fun returnedStack(stack: ItemStack = ItemStack(Material.DIAMOND, 64)): Int {
+        seller.inventory.setItemInMainHand(stack)
         assertTrue(seller.performCommand("ah sell 150"))
+        assertTrue(seller.inventory.itemInMainHand.type.isAir)
         val id = value("SELECT id FROM auction_items WHERE start_price = 150")
         assertTrue(seller.performCommand("ah cancel $id"))
         return value("SELECT id FROM mailbox WHERE is_collected = 0")
@@ -183,6 +187,50 @@ class InventoryTransferSmokeTest {
         assertEquals(originalView, bidder.openInventory.type)
         assertTrue(bidder.inventory.itemInMainHand.type.isAir)
         assertEquals(1, value("SELECT COUNT(*) FROM auction_items WHERE is_active = 1"))
+    }
+
+    // Bukkit can serialize a custom stack even when its class is not registered for reading.
+    private class UnregisteredStack : ItemStackMock(Material.DIAMOND) {
+        override fun clone(): ItemStack = UnregisteredStack()
+    }
+
+    @Test
+    fun aStackThatCannotBeReadBackStaysWithItsSeller() {
+        val item = UnregisteredStack()
+        seller.inventory.setItemInMainHand(item)
+        assertTrue(seller.performCommand("ah sell 150"))
+        assertTrue(bidder.performCommand("ah search diamond"))
+        assertNull(bidder.openInventory.topInventory.getItem(0))
+        assertEquals(item, seller.inventory.itemInMainHand)
+        assertEquals(998, value("SELECT balance FROM player_balances WHERE player_name = 'Seller'"))
+        assertEquals(1, value("SELECT COUNT(*) FROM auction_items"))
+    }
+
+    @DelegateDeserialization(ItemStack::class)
+    private class PartialStack : ItemStackMock(Material.DIAMOND, 64) {
+        override fun clone(): ItemStack = PartialStack()
+        override fun serialize(): MutableMap<String, Any> = ItemStack(Material.DIAMOND).serialize()
+    }
+
+    @Test
+    fun aStackThatLosesItemsWhenStoredStaysWithItsSeller() {
+        seller.inventory.setItemInMainHand(PartialStack())
+        assertTrue(seller.performCommand("ah sell 150"))
+        assertEquals(64, diamonds())
+        assertEquals(998, value("SELECT balance FROM player_balances WHERE player_name = 'Seller'"))
+        assertEquals(1, value("SELECT COUNT(*) FROM auction_items"))
+    }
+
+    @Test
+    fun aNamedStackReturnsFromMailWithItsOriginalMetadata() {
+        val stack = ItemStack(Material.DIAMOND, 64)
+        val meta = stack.itemMeta
+        meta.displayName(Component.text("Treasure"))
+        meta.lore(listOf(Component.text("Found in a cave")))
+        stack.itemMeta = meta
+        val mail = returnedStack(stack)
+        assertTrue(seller.performCommand("ah mail collect $mail"))
+        assertEquals(stack, seller.inventory.itemInMainHand)
     }
 
     @Test

@@ -44,6 +44,7 @@ auction:
   fee_unavailable: "Listing fees are unavailable. Please contact an admin."
   listing_fee: "Listing fee: {0}"
   item_listed: "Item listed for auction! ID: {0}"
+  item_storage_failed: "We could not save this item safely. You paid no listing fee."
   item_not_found: "Auction item not found!"
   item_unavailable: "Could not load the item in auction #{0}. Your balance has not changed."
   auction_expired: "This auction has expired!"

@@ -77,6 +77,11 @@ class AuctionManager internal constructor(
         )
         var charged = false
         val auctionId = try {
+            // Serialization can succeed while losing the stack's quantity or metadata.
+            if (ItemUtils.deserializeItemStack(listing.data) != item) {
+                plugin.langManager.sendErrorMessage(player, "auction.item_storage_failed")
+                return false
+            }
             if (fee > 0 && !economy.has(player, fee.toDouble())) {
                 plugin.langManager.sendErrorMessage(player, "auction.not_enough_money")
                 return false
