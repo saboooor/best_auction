@@ -93,6 +93,25 @@ class InventoryTransferSmokeTest {
         .filter { it.type == Material.DIAMOND }.sumOf { it.amount }
 
     @Test
+    fun disablingThePluginClosesOnlyAuctionInventories() {
+        val originalView = bidder.openInventory.type
+        assertTrue(bidder.performCommand("ah search emerald"))
+        val display = bidder.openInventory.topInventory
+        assertEquals(Material.EMERALD, display.getItem(0)?.type)
+
+        val chest = server.createInventory(null, display.size, bidder.openInventory.title())
+        seller.openInventory(chest)
+
+        server.pluginManager.disablePlugin(plugin)
+
+        assertFalse(plugin.isEnabled)
+        assertSame(chest, seller.openInventory.topInventory)
+        assertEquals(originalView, bidder.openInventory.type)
+        assertTrue(bidder.inventory.itemInMainHand.type.isAir)
+        assertEquals(1, value("SELECT COUNT(*) FROM auction_items WHERE is_active = 1"))
+    }
+
+    @Test
     fun anExpiredListingFreesItsSlotBeforeTheNextSweep() {
         plugin.config.set("auction.max_player_listings", 1)
         seller.inventory.setItemInMainHand(ItemStack(Material.DIAMOND))

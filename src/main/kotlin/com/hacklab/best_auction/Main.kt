@@ -21,6 +21,7 @@ import com.hacklab.best_auction.ui.AuctionUI
 import com.hacklab.best_auction.utils.LangManager
 import net.milkbowl.vault.economy.Economy
 import org.bukkit.command.PluginCommand
+import org.bukkit.inventory.Inventory
 import org.bukkit.plugin.java.JavaPlugin
 import java.lang.reflect.Constructor
 
@@ -87,6 +88,11 @@ class Main : JavaPlugin() {
     }
 
     override fun onDisable() {
+        // Display stacks must not outlive the listeners that prevent taking them.
+        for (player in server.onlinePlayers) {
+            val top: Inventory? = player.openInventory.topInventory
+            if (top?.holder is AuctionUI.AuctionInventory) player.closeInventory()
+        }
         if (::cloudEventManager.isInitialized) {
             cloudEventManager.shutdown()
         }
