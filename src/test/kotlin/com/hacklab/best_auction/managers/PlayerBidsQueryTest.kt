@@ -53,6 +53,18 @@ class PlayerBidsQueryTest {
     }
 
     @Test
+    fun expiredBidsAreHiddenUntilSettlementWithoutReleasingTheFunds() {
+        transaction(db) {
+            bid(listing(), 30)
+            AuctionItems.update { it[expiresAt] = now.minusMinutes(1) }
+            val open = listing()
+            bid(open, 40)
+            assertEquals(listOf(open), playerBidRows(bidder).map { it[AuctionItems.id].value })
+            assertEquals(2L, Bids.selectAll().count())
+        }
+    }
+
+    @Test
     fun oneQueryRegardlessOfUnrelatedListingCount() {
         transaction(db) {
             val target = listing()

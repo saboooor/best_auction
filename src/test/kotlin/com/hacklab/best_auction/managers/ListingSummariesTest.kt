@@ -37,6 +37,20 @@ class ListingSummariesTest {
     }
 
     @Test
+    fun expiredListingsAwaitingDeliveryDoNotOccupyASlotOrAdvertiseACategory() {
+        TransactionManager.defaultDatabase = db
+        transaction {
+            SchemaUtils.create(AuctionItems)
+            listing("FOOD")
+            AuctionItems.update { it[expiresAt] = LocalDateTime.now().minusMinutes(1) }
+            listing("BLOCKS")
+            assertEquals(setOf("BLOCKS"), activeCategories())
+            assertEquals(1L, activeListingCount(seller))
+            assertEquals(1, expiredAuctionIds(LocalDateTime.now()).size)
+        }
+    }
+
+    @Test
     fun summaryQueriesPreserveLegacyCategoriesAndCountOnlyActiveSellerRows() {
         TransactionManager.defaultDatabase = db
         transaction(db) {

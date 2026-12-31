@@ -118,8 +118,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         val applyBid: Transaction.() -> Boolean = transaction@{
             repetitionAttempts = 1
             val auctionItem = AuctionItems.select {
-                (AuctionItems.id eq itemId) and AuctionItems.isActive and not(AuctionItems.isSold) and
-                    (AuctionItems.expiresAt greater LocalDateTime.now())
+                (AuctionItems.id eq itemId) and openAuction()
             }.singleOrNull()
             
             if (auctionItem == null) {
@@ -245,21 +244,12 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     }
     
     fun cancelListing(player: Player, itemId: Int): Boolean {
-        return cancelOwnedListing(player, itemId) {
-            AuctionItems.select {
-                AuctionItems.id eq itemId and 
-                (AuctionItems.sellerUuid eq player.uniqueId.toString()) and
-                AuctionItems.isActive and
-                not(AuctionItems.isSold) and
-                (AuctionItems.expiresAt greater LocalDateTime.now())
-            }.singleOrNull()
-        }
-    }
-
-    private fun cancelOwnedListing(player: Player, itemId: Int, lookup: () -> ResultRow?): Boolean {
         val result = try {
             transaction {
-                returnListing(lookup(), player.uniqueId) { ItemUtils.deserializeItemStack(it) != null }
+                val row = AuctionItems.select {
+                    (AuctionItems.id eq itemId) and (AuctionItems.sellerUuid eq player.uniqueId.toString()) and openAuction()
+                }.singleOrNull()
+                returnListing(row, player.uniqueId) { ItemUtils.deserializeItemStack(it) != null }
             }
         } catch (e: Exception) {
             plugin.logger.warning("Failed to cancel auction $itemId: ${e.message}")
@@ -283,7 +273,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
 
     fun getActiveListings(category: AuctionCategory? = null, searchTerm: String? = null): List<AuctionItem> {
         return transaction {
-            var query = AuctionItems.select { AuctionItems.isActive and not(AuctionItems.isSold) }
+            var query = AuctionItems.select { openAuction() }
 
             if (category != null && category != AuctionCategory.ALL) {
                 val dbNames = AuctionCategory.categoryDbNames[category] ?: listOf(category.name)
@@ -302,8 +292,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     fun getPlayerListings(playerUuid: UUID): List<AuctionItem> {
         return transaction {
             AuctionItems.select {
-                (AuctionItems.sellerUuid eq playerUuid.toString()) and
-                    AuctionItems.isActive and not(AuctionItems.isSold)
+                (AuctionItems.sellerUuid eq playerUuid.toString()) and openAuction()
             }.orderBy(AuctionItems.createdAt to SortOrder.DESC)
                 .mapNotNull { it.toAuctionItem() }
         }
@@ -366,18 +355,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         ))
     }
     
-    fun cancelAuction(player: Player, auctionId: Int): Boolean {
-        return cancelOwnedListing(player, auctionId,
-            lookup = {
-                AuctionItems.select {
-                    AuctionItems.id eq auctionId and 
-                    (AuctionItems.isActive eq true) and 
-                    (AuctionItems.isSold eq false) and
-                    (AuctionItems.expiresAt greater LocalDateTime.now())
-                }.singleOrNull()
-            }
-        )
-    }
+    fun cancelAuction(player: Player, auctionId: Int): Boolean = cancelListing(player, auctionId)
 
     fun getPlayerBids(playerUuid: UUID): List<AuctionItem> {
         return transaction {
@@ -397,10 +375,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
             transaction {
                 // Check if the auction exists and is still active
                 val auctionItem = AuctionItems.select { 
-                    AuctionItems.id eq auctionId and 
-                    AuctionItems.isActive and 
-                    not(AuctionItems.isSold) and
-                    (AuctionItems.expiresAt greater LocalDateTime.now())
+                    (AuctionItems.id eq auctionId) and openAuction()
                 }.singleOrNull()
                 
                 if (auctionItem == null) {
@@ -481,9 +456,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
         return transaction {
             try {
                 val auctionRow = AuctionItems.select { 
-                    AuctionItems.id eq auctionId and 
-                    AuctionItems.isActive and 
-                    not(AuctionItems.isSold)
+                    (AuctionItems.id eq auctionId) and openAuction()
                 }.singleOrNull()
                 
                 if (auctionRow == null) return@transaction null

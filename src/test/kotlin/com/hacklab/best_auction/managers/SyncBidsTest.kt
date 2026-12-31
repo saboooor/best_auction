@@ -49,13 +49,33 @@ class SyncBidsTest {
     }
 
     @Test
+    fun snapshotOmitsListingsAndBidsAtTheDeadlineBeforeTheNextSettlementRun() {
+        transaction(db) {
+            bid(listing(), 20)
+            AuctionItems.update { it[expiresAt] = now }
+            val open = listing()
+            bid(open, 40)
+            assertEquals(setOf(open), activeSyncBids(true, now).keys)
+            val before = statementCount
+            val (row, bids) = activeSyncAuctions(true, now).single()
+            assertEquals(2, statementCount - before)
+            assertEquals(open, row[AuctionItems.id].value)
+            assertEquals(40L, bids.single().bidAmount)
+            val withoutBids = statementCount
+            assertTrue(activeSyncAuctions(false, now).single().second.isEmpty())
+            assertEquals(1, statementCount - withoutBids)
+            assertEquals(2, activeSyncAuctions(true, now.minusSeconds(1)).size)
+        }
+    }
+
+    @Test
     fun oneStatementForHundredsOfAuctionsAndNoneWhenDisabled() {
         transaction(db) {
             repeat(250) { bid(listing(), 30) }
             val before = statementCount
-            assertTrue(activeSyncBids(false).isEmpty())
+            assertTrue(activeSyncBids(false, now).isEmpty())
             assertEquals(before, statementCount)
-            assertEquals(250, activeSyncBids(true).size)
+            assertEquals(250, activeSyncBids(true, now).size)
             assertEquals(1, statementCount - before)
         }
     }
@@ -72,7 +92,7 @@ class SyncBidsTest {
             bid(a, 40)
             bid(listing(active = false), 60)
             bid(listing(sold = true), 70)
-            val bids = activeSyncBids(true)
+            val bids = activeSyncBids(true, now)
             assertEquals(setOf(a, b), bids.keys)
             assertTrue(bids[empty].orEmpty().isEmpty())
             assertEquals(listOf(30L, 40L, 50L), bids.getValue(a).map { it.bidAmount })

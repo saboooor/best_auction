@@ -2,7 +2,6 @@ package com.hacklab.best_auction.managers
 
 import com.hacklab.best_auction.Main
 import com.hacklab.best_auction.data.*
-import com.hacklab.best_auction.database.AuctionItems
 import com.hacklab.best_auction.database.CloudSyncStatus
 import com.hacklab.best_auction.utils.ItemUtils
 import org.bukkit.scheduler.BukkitRunnable
@@ -15,7 +14,6 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -301,7 +299,7 @@ class CloudEventManager(private val plugin: Main) {
         var totalSyncedAuctions = 0
         var totalSyncedBids = 0
         return try {
-            val auctions = getAllActiveAuctions()
+            val auctions = transaction { activeSyncAuctions(plugin.config.getBoolean("cloud.sync.include_bids", true)) }
             val batchSize = settings.batchSize
             val batchDelay = settings.batchDelay
             
@@ -361,27 +359,6 @@ class CloudEventManager(private val plugin: Main) {
         }
     }
     
-    private fun getAllActiveAuctions(): List<Pair<ResultRow, List<BidSyncData>>> {
-        return transaction {
-            val bidsByAuction = activeSyncBids(plugin.config.getBoolean("cloud.sync.include_bids", true))
-            AuctionItems.select { AuctionItems.isActive eq true }
-                .andWhere { not(AuctionItems.isSold) }
-                .orderBy(AuctionItems.createdAt)
-                .map { auctionRow ->
-                    val auctionId = auctionRow[AuctionItems.id].value
-                    try {
-                        // Get bids for this auction if enabled
-                        val bids = bidsByAuction.getOrElse(auctionId) {
-                            emptyList()
-                        }
-                        auctionRow to bids
-                    } catch (e: Exception) {
-                        throw IllegalStateException("Cannot read bids for auction $auctionId", e)
-                    }
-                }
-        }
-    }
-
     private fun getLastSyncStatus(): SyncStatusRecord? {
         return transaction {
             CloudSyncStatus.select { CloudSyncStatus.serverId eq this@CloudEventManager.serverId }

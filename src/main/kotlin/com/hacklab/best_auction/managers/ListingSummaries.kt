@@ -5,8 +5,7 @@ import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.transactions.transaction
 import java.util.UUID
 
-private fun SqlExpressionBuilder.activeListing() =
-    AuctionItems.isActive and not(AuctionItems.isSold) and (AuctionItems.itemData neq "")
+private fun SqlExpressionBuilder.activeListing() = openAuction() and (AuctionItems.itemData neq "")
 
 internal fun Transaction.activeCategories(): Set<String> =
     AuctionItems.slice(AuctionItems.category)

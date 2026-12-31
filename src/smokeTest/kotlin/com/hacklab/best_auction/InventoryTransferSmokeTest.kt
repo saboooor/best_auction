@@ -91,6 +91,33 @@ class InventoryTransferSmokeTest {
         .filter { it.type == Material.DIAMOND }.sumOf { it.amount }
 
     @Test
+    fun anExpiredListingFreesItsSlotBeforeTheNextSweep() {
+        plugin.config.set("auction.max_player_listings", 1)
+        seller.inventory.setItemInMainHand(ItemStack(Material.DIAMOND))
+        assertTrue(seller.performCommand("ah sell 150"))
+        assertEquals(Material.DIAMOND, seller.inventory.itemInMainHand.type)
+        db.createStatement().use {
+            assertEquals(1, it.executeUpdate("UPDATE auction_items SET expires_at = '2000-01-01 00:00:00.000'"))
+        }
+        assertTrue(seller.performCommand("ah sell 150"))
+        assertTrue(seller.inventory.itemInMainHand.type.isAir)
+        assertEquals(2, value("SELECT COUNT(*) FROM auction_items"))
+        assertEquals(996, value("SELECT balance FROM player_balances WHERE player_name = 'Seller'"))
+    }
+
+    @Test
+    fun anExpiredListingDisappearsFromSearchBeforeTheNextSweep() {
+        assertTrue(bidder.performCommand("ah search emerald"))
+        assertEquals(Material.EMERALD, bidder.openInventory.topInventory.getItem(0)?.type)
+        db.createStatement().use {
+            assertEquals(1, it.executeUpdate("UPDATE auction_items SET expires_at = '2000-01-01 00:00:00.000'"))
+        }
+        assertTrue(bidder.performCommand("ah search emerald"))
+        assertNull(bidder.openInventory.topInventory.getItem(0))
+        assertEquals(1, value("SELECT COUNT(*) FROM auction_items WHERE is_active = 1"))
+    }
+
+    @Test
     fun aPartialClaimRestoresTheExistingStackAndAllowsOneRetry() {
         val mail = returnedStack()
         fillInventory()

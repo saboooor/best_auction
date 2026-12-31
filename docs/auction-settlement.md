@@ -3,7 +3,10 @@
 Bids are held when placed. At the deadline the highest bidder receives the item
 by mail. The seller receives the winning bid, and other bidders get their money
 back. With no bids, the item goes back to the seller. The five-minute expiration
-task handles delivery. Bids and cancellations close at the deadline.
+task handles delivery. At the deadline, bids and cancellations close and the
+listing stops counting toward the seller's limit. It leaves search, category
+pages, personal listings, My Bids and active cloud snapshots immediately.
+The item and held bids stay in the database until settlement succeeds.
 
 A sale writes the mail and outstanding payments to SQLite in one transaction.
 Both buyouts and scheduled sales use the same payment process. A rejected
