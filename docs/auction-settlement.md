@@ -9,14 +9,36 @@ A sale writes the mail and outstanding payments to SQLite in one transaction.
 Both buyouts and scheduled sales use the same payment process. A rejected
 payment stays in `auction_credits` for the next expiration run.
 
-Retries use the economy provider recorded at settlement. If a different provider
-is active, the credit stays pending until the original provider returns. A credit
-from an older test build with no provider recorded needs manual review. Confirm
-the original provider before setting its identifier (`internal` or `vault:<name>`).
-Keep the same provider while auctions have active bids, as older bids do not
-record the provider that took the money.
+## Changing economy providers
+
+The first successful bid records the economy (`internal` or `vault:<name>`) in
+`auction_items.bid_provider`. While bids are held, raises, new bids, buyouts
+and cancellations require that same provider. Refunding the last bid releases
+the listing to accept bids in the current economy.
+
+If the server restarts with a different provider, the winner still gets the
+item at expiry. The seller's payment and all refunds wait in `auction_credits`
+until the original economy returns. The expiration task retries them every
+five minutes. Keep Vault provider names distinct and stable.
+
+On upgrade, keep the original economy active until all earlier bids have
+settled or been refunded. Older listings have no record of the provider that
+took the money. They continue to use the active provider until another bid
+records it. A credit from an older test build with no provider recorded needs
+manual review. Confirm the original provider before setting its identifier.
 
 ## Interrupted Vault payments
+
+For a player cancelling a bid, the plugin records the bidder in
+`auction_items.refund_bidder` before calling Vault. Other bids, buyouts,
+cancellations and settlement wait while the refund is in progress. A confirmed
+rejection keeps the original bid. A successful refund removes it.
+
+If Vault disconnects before confirming the refund, the bid is cancelled and
+the refund goes to manual review. If the server stops mid-call, startup
+finishes this step before accepting bids. The same review is needed if the
+database failed to record a completed call. Restart the plugin after fixing
+the database error so it can recover any interrupted refunds.
 
 If the server stops during a Vault call or the provider throws, an outstanding
 credit can have `processing = 1`. Automatic retries skip it because the provider

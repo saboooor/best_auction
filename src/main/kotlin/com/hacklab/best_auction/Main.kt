@@ -15,6 +15,7 @@ import com.hacklab.best_auction.handlers.SearchHandler
 import com.hacklab.best_auction.managers.AuctionManager
 import com.hacklab.best_auction.managers.CloudEventManager
 import com.hacklab.best_auction.managers.MailManager
+import com.hacklab.best_auction.managers.recoverInterruptedRefunds
 import com.hacklab.best_auction.tasks.ExpirationTask
 import com.hacklab.best_auction.ui.AuctionUI
 import com.hacklab.best_auction.utils.LangManager
@@ -51,6 +52,9 @@ class Main : JavaPlugin() {
         // Initialize database first (needed for internal economy)
         databaseManager = DatabaseManager(dataFolder)
         databaseManager.init()
+        recoverInterruptedRefunds().forEach {
+            logger.warning("Check the interrupted refund for auction $it in auction_credits before retrying")
+        }
 
         // Setup economy
         if (!setupEconomy()) {

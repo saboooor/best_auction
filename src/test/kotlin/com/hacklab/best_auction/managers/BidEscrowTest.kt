@@ -46,9 +46,9 @@ class BidEscrowTest {
     fun raisesOnlyChargeTheDifferenceEvenWhenOutbid() {
         val debits = mutableListOf<Long>()
         transaction(db) {
-            replaceBid(itemId, "a", "A", 25) { debits.add(it) }
-            replaceBid(itemId, "b", "B", 30) { debits.add(it) }
-            replaceBid(itemId, "a", "A", 35) { debits.add(it) }
+            replaceBid(itemId, "a", "A", 25, "vault:A") { debits.add(it) }
+            replaceBid(itemId, "b", "B", 30, "vault:A") { debits.add(it) }
+            replaceBid(itemId, "a", "A", 35, "vault:A") { debits.add(it) }
             assertEquals(2L, Bids.selectAll().count())
         }
         assertEquals(listOf(25L, 30L, 10L), debits)
@@ -57,8 +57,8 @@ class BidEscrowTest {
 
     @Test
     fun failedRaisePreservesTheBidAndPrice() {
-        transaction(db) { replaceBid(itemId, "a", "A", 25) { true } }
-        assertFalse(transaction(db) { replaceBid(itemId, "a", "A", 30) { false } })
+        transaction(db) { replaceBid(itemId, "a", "A", 25, "vault:A") { true } }
+        assertFalse(transaction(db) { replaceBid(itemId, "a", "A", 30, "vault:A") { false } })
         assertEquals(25L, price())
         transaction(db) { assertEquals(25L, Bids.selectAll().single()[Bids.bidAmount]) }
     }
@@ -76,10 +76,11 @@ class BidEscrowTest {
         `when`(plugin.langManager).thenReturn(lang)
         `when`(plugin.config).thenReturn(YamlConfiguration())
         val provider = mock(EconomyProvider::class.java)
+        `when`(provider.name).thenReturn("A")
         `when`(provider.has(player, 5.0)).thenReturn(true)
         `when`(provider.withdrawPlayer(player, 5.0)).thenThrow(IllegalStateException("Disconnected"))
         val auctions = AuctionManager(plugin, provider, mock(CloudEventManager::class.java))
-        transaction(db) { replaceBid(itemId, id.toString(), "Bidder", 25) { true } }
+        transaction(db) { replaceBid(itemId, id.toString(), "Bidder", 25, "vault:A") { true } }
 
         assertFalse(auctions.placeBid(player, itemId, 30))
         verify(provider).withdrawPlayer(player, 5.0)
@@ -92,8 +93,8 @@ class BidEscrowTest {
     @Test
     fun rejectedRefundKeepsTheBidAndSuccessfulRefundRestoresNextPrice() {
         transaction(db) {
-            replaceBid(itemId, "a", "A", 25) { true }
-            replaceBid(itemId, "b", "B", 30) { true }
+            replaceBid(itemId, "a", "A", 25, "vault:A") { true }
+            replaceBid(itemId, "b", "B", 30, "vault:A") { true }
         }
         assertFailsWith<IllegalStateException> {
             transaction(db) { refundBid(AuctionItems.selectAll().single(), "b") { false } }
@@ -111,15 +112,15 @@ class BidEscrowTest {
     fun lateRollbackCompensatesOnlyTheConfirmedIncrease() {
         val restored = mutableListOf<Long>()
         var sent = false
-        transaction(db) { replaceBid(itemId, "a", "A", 25, { restored.add(it) }) { true } }
+        transaction(db) { replaceBid(itemId, "a", "A", 25, "vault:A", { restored.add(it) }) { true } }
         assertFailsWith<IllegalStateException> {
             transaction(db) {
-                replaceBid(itemId, "a", "A", 40, { restored.add(it) }) { true }
+                replaceBid(itemId, "a", "A", 40, "vault:A", { restored.add(it) }) { true }
                 onBidOutcome(onCommit = { sent = true })
                 error("later write failed")
             }
         }
-        transaction(db) { replaceBid(itemId, "a", "A", 50, { restored.add(it) }) { false } }
+        transaction(db) { replaceBid(itemId, "a", "A", 50, "vault:A", { restored.add(it) }) { false } }
         assertEquals(listOf(15L), restored)
         assertFalse(sent)
         assertEquals(25L, price())
@@ -128,7 +129,7 @@ class BidEscrowTest {
     @Test
     fun lateRollbackReversesAConfirmedRefundOnce() {
         val reversed = mutableListOf<Long>()
-        transaction(db) { replaceBid(itemId, "a", "A", 25) { true } }
+        transaction(db) { replaceBid(itemId, "a", "A", 25, "vault:A") { true } }
         transaction(db) {
             refundBid(AuctionItems.selectAll().single(), "a", { reversed.add(it) }) { true }
             rollback()
@@ -143,7 +144,7 @@ class BidEscrowTest {
     fun successRunsOnlyOnceAndCannotBeReversedByALaterRollback() {
         var sent = 0
         transaction(db) {
-            replaceBid(itemId, "a", "A", 25, { fail("Already committed") }) { true }
+            replaceBid(itemId, "a", "A", 25, "vault:A", { fail("Already committed") }) { true }
             onBidOutcome(onCommit = { sent++ })
             assertEquals(0, sent)
             commit()

@@ -15,6 +15,7 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.transactions.TransactionManager
 import org.jetbrains.exposed.sql.transactions.transaction
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -131,6 +132,8 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 return@transaction false
             }
             
+            if (!canUseBidEconomy(player, auctionItem)) return@transaction false
+
             val currentPrice = auctionItem[AuctionItems.currentPrice]
             val buyoutPrice = auctionItem[AuctionItems.buyoutPrice]
             
@@ -145,17 +148,11 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
             ) previousLeader(itemId, currentPrice, player.uniqueId) else null
             
             if (isBuyout) {
-                // Check if buyer has an existing bid on this item
-                val existingBid = Bids.select { 
-                    (Bids.auctionItem eq itemId) and 
-                    (Bids.bidderUuid eq player.uniqueId.toString())
-                }.orderBy(Bids.createdAt to SortOrder.DESC).firstOrNull()
-                
-                val existingBidAmount = existingBid?.get(Bids.bidAmount) ?: 0L
+                val existingBidAmount = latestBidAmount(itemId, player.uniqueId.toString()) ?: 0L
                 val amountToPay = (buyoutPrice!! - existingBidAmount).coerceAtLeast(0L)
                 
                 if (!economy.has(player, amountToPay.toDouble())) {
-                    player.sendMessage("§c${plugin.langManager.getMessage(player, "auction.not_enough_money")}")
+                    plugin.langManager.sendErrorMessage(player, "auction.bid_insufficient_funds")
                     return@transaction false
                 }
                 
@@ -171,7 +168,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 withdrawn = amountToPay
             } else {
                 var error = "auction.withdraw_failed"
-                val funded = replaceBid(itemId, player.uniqueId.toString(), player.name, bidAmount,
+                val funded = replaceBid(itemId, player.uniqueId.toString(), player.name, bidAmount, creditProvider,
                     restore = { restoreBidBalance(player, itemId, it) }
                 ) { difference ->
                     try {
@@ -327,6 +324,17 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
 
     private val creditProvider = if (economy is InternalEconomy) "internal" else "vault:${economy.name}"
 
+    private fun canUseBidEconomy(player: Player, auction: ResultRow): Boolean {
+        if (auction[AuctionItems.refundBidder] != null) {
+            plugin.langManager.sendErrorMessage(player, "auction.refund_busy")
+            return false
+        }
+        val provider = auction[AuctionItems.bidProvider] ?: return true
+        if (provider == creditProvider) return true
+        plugin.langManager.sendErrorMessage(player, "auction.bid_economy_unavailable")
+        return false
+    }
+
     private fun deliverCredits(auction: Int? = null) {
         payCredits(creditProvider, auction, economy is InternalEconomy, { recipient, amount ->
             economy.depositPlayer(plugin.server.getOfflinePlayer(recipient), amount.toDouble())
@@ -340,7 +348,9 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
             if (seller != null) plugin.langManager.sendInfoMessage(seller, "mail.mail_expired")
             return
         }
-        if (seller != null) {
+        if (seller != null && sale.provider != creditProvider) {
+            plugin.langManager.sendInfoMessage(seller, "auction.sale_payment_pending", "#${sale.id}")
+        } else if (seller != null) {
             plugin.langManager.sendSuccessMessage(seller, "auction.item_sold",
                 ItemUtils.formatPriceWithCurrency(buyer.price, economy, plugin))
         }
@@ -376,6 +386,13 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
     }
     
     fun cancelPlayerBid(player: Player, auctionId: Int): Boolean {
+        val bidder = player.uniqueId.toString()
+        val external = economy !is InternalEconomy
+        // A re-entrant Vault callback must not share an uncommitted reservation.
+        if (external && TransactionManager.currentOrNull() != null) {
+            plugin.langManager.sendErrorMessage(player, "auction.refund_busy")
+            return false
+        }
         val bidAmount = try {
             transaction {
                 // Check if the auction exists and is still active
@@ -391,10 +408,12 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                     return@transaction null
                 }
                 
-                val amount = refundBid(auctionItem, player.uniqueId.toString(),
-                    restore = { restoreBidBalance(player, auctionId, -it) }
-                ) {
-                    economy.depositPlayer(player, it.toDouble())
+                if (!canUseBidEconomy(player, auctionItem)) return@transaction null
+
+                val amount = if (external) {
+                    reserveRefund(auctionItem, bidder, creditProvider)
+                } else {
+                    refundBid(auctionItem, bidder) { economy.depositPlayer(player, it.toDouble()) }
                 }
                 if (amount == null) plugin.langManager.sendErrorMessage(player, "auction.no_bid_found")
                 amount
@@ -405,24 +424,51 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
             return false
         } ?: return false
 
-        plugin.langManager.sendSuccessMessage(player, "auction.bid_cancelled_success",
-            ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin))
+        val outcome = if (external) payReservedRefund(player, auctionId, bidAmount) ?: return false
+            else RefundOutcome.PAID
+
+        when (outcome) {
+            RefundOutcome.REJECTED -> {
+                plugin.langManager.sendErrorMessage(player, "auction.refund_rejected")
+                return false
+            }
+            RefundOutcome.UNKNOWN -> plugin.langManager.sendErrorMessage(player, "auction.refund_uncertain")
+            RefundOutcome.PAID -> plugin.langManager.sendSuccessMessage(player, "auction.bid_cancelled_success",
+                ItemUtils.formatPriceWithCurrency(bidAmount, economy, plugin))
+        }
         cloudEventManager.sendEvent(AuctionEventData.createBidCancelledEvent(
             serverId = plugin.config.getString("cloud.server_id", "default-server")!!,
             auctionId = auctionId,
-            bidderUuid = player.uniqueId.toString(),
+            bidderUuid = bidder,
             bidderName = player.name,
             refundAmount = bidAmount
         ))
         return true
     }
 
+    private fun payReservedRefund(player: Player, auctionId: Int, amount: Long): RefundOutcome? {
+        val bidder = player.uniqueId.toString()
+        val result = try {
+            if (economy.depositPlayer(player, amount.toDouble())) RefundOutcome.PAID else RefundOutcome.REJECTED
+        } catch (e: Exception) {
+            plugin.logger.warning("Check refund of $amount to $bidder for auction $auctionId: ${e.message}")
+            RefundOutcome.UNKNOWN
+        }
+        try {
+            transaction { finishRefund(auctionId, bidder, result) }
+        } catch (e: Exception) {
+            plugin.logger.severe("Could not record $result refund for auction $auctionId. Check on restart: ${e.message}")
+            plugin.langManager.sendErrorMessage(player, "auction.refund_uncertain")
+            return null
+        }
+        return result
+    }
+
     private fun restoreBidBalance(player: Player, id: Int, delta: Long) {
         // Internal balances are already part of the rolled-back SQLite transaction.
-        if (economy is com.hacklab.best_auction.economy.InternalEconomy) return
+        if (economy is InternalEconomy) return
         val restored = try {
-            if (delta > 0) economy.depositPlayer(player, delta.toDouble())
-            else economy.withdrawPlayer(player, -delta.toDouble())
+            economy.depositPlayer(player, delta.toDouble())
         } catch (_: Exception) {
             false
         }
@@ -441,12 +487,7 @@ class AuctionManager(private val plugin: Main, private val economy: EconomyProvi
                 }.singleOrNull()
                 
                 if (auctionRow == null) return@transaction null
-                val bid = playerUuid?.let { uuid ->
-                    Bids.slice(Bids.bidAmount).select {
-                        (Bids.auctionItem eq auctionId) and (Bids.bidderUuid eq uuid.toString())
-                    }.orderBy(Bids.createdAt to SortOrder.DESC, Bids.id to SortOrder.DESC)
-                        .limit(1).singleOrNull()?.get(Bids.bidAmount)
-                }
+                val bid = playerUuid?.let { latestBidAmount(auctionId, it.toString()) }
                 auctionRow.toAuctionItem(bid)
             } catch (e: Exception) {
                 plugin.logger.warning("Failed to get auction info for ID $auctionId: ${e.message}")

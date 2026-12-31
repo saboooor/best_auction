@@ -137,12 +137,31 @@ class AuctionSettlementTest {
     }
 
     @Test
+    fun upgradeKeepsExistingBidsAndLeavesTheirUnknownProviderUnset() {
+        val id = listing()
+        bid(id, winner, 60)
+        transaction {
+            exec("ALTER TABLE auction_items DROP COLUMN bid_provider")
+            exec("ALTER TABLE auction_items DROP COLUMN refund_bidder")
+        }
+        repeat(2) { transaction { ensureSettlementColumns() } }
+        transaction {
+            assertNull(AuctionItems.selectAll().single()[AuctionItems.bidProvider])
+            assertEquals(60L, Bids.selectAll().single()[Bids.bidAmount])
+        }
+
+        // Pre-upgrade auctions keep the documented requirement to use the original economy.
+        assertEquals(winner, settleExpired(id, now, "vault:A") { true }?.buyer?.uuid)
+        transaction { assertEquals("vault:A", AuctionCredits.selectAll().single()[AuctionCredits.provider]) }
+    }
+
+    @Test
     fun existingCreditsWithoutAProviderStayPendingAfterUpgrade() {
         transaction {
             exec("ALTER TABLE auction_credits DROP COLUMN provider")
             exec("INSERT INTO auction_credits (auction_id, recipient, amount, processing) VALUES (1, '$seller', 60, 0)")
         }
-        transaction { SchemaUtils.createMissingTablesAndColumns(AuctionCredits) }
+        transaction { ensureSettlementColumns() }
         payCredits("internal", internalEconomy = true, deposit = { _, _ -> fail("Unknown provider") }, warn = {})
         transaction { assertNull(AuctionCredits.selectAll().single()[AuctionCredits.provider]) }
     }

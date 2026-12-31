@@ -18,12 +18,17 @@ internal data class Settlement(
     val sellerName: String,
     val buyer: Purchase?,
     val refunded: List<UUID>,
-    val buyout: Boolean
+    val buyout: Boolean,
+    val provider: String
 )
 
 /** Called in the transaction that reads the auction and, for a buyout, charges the difference. */
 internal fun settleAuction(row: ResultRow, provider: String, buyout: Purchase? = null): Settlement {
     val id = row[AuctionItems.id].value
+    // Expiry can run after a restart with a different Vault provider or the internal fallback.
+    check(row[AuctionItems.refundBidder] == null) { "Refund in progress for auction $id" }
+    val funding = row[AuctionItems.bidProvider] ?: provider
+    check(buyout == null || provider == funding) { "Cannot mix economies on auction $id" }
     val seller = UUID.fromString(row[AuctionItems.sellerUuid])
     val sellerName = row[AuctionItems.sellerName]
     val bids = Bids.select { Bids.auctionItem eq id }
@@ -33,7 +38,8 @@ internal fun settleAuction(row: ResultRow, provider: String, buyout: Purchase? =
     val refunds = bids.filter { it.uuid != buyer?.uuid }
 
     check(AuctionItems.update({
-        (AuctionItems.id eq id) and AuctionItems.isActive and not(AuctionItems.isSold)
+        (AuctionItems.id eq id) and AuctionItems.isActive and not(AuctionItems.isSold) and
+            AuctionItems.refundBidder.isNull()
     }) {
         it[isActive] = false
         it[isSold] = buyer != null
@@ -51,7 +57,7 @@ internal fun settleAuction(row: ResultRow, provider: String, buyout: Purchase? =
     fun credit(player: UUID, value: Long) {
         AuctionCredits.insert {
             it[auctionId] = id
-            it[AuctionCredits.provider] = provider
+            it[AuctionCredits.provider] = funding
             it[recipient] = player.toString()
             it[amount] = value
         }
@@ -59,7 +65,7 @@ internal fun settleAuction(row: ResultRow, provider: String, buyout: Purchase? =
     if (buyer != null) credit(seller, buyer.price)
     refunds.forEach { credit(it.uuid, it.price) }
     Bids.deleteWhere { auctionItem eq id }
-    return Settlement(id, seller, sellerName, buyer, refunds.map { it.uuid }, buyout != null)
+    return Settlement(id, seller, sellerName, buyer, refunds.map { it.uuid }, buyout != null, funding)
 }
 
 internal fun expiredAuctionIds(now: LocalDateTime): List<Int> = transaction {

@@ -62,6 +62,16 @@ class MailClaimTest {
     }
 
     @Test
+    fun aClaimCannotShareAnotherTransactionsRollback() {
+        transaction {
+            assertFailsWith<IllegalStateException> { claimMail(inventory, owner, mailId) { item } }
+            assertFalse(MailBox.selectAll().single()[MailBox.isCollected])
+            verifyNoInteractions(inventory)
+        }
+        assertEquals(Claim.COLLECTED, claimMail(inventory, owner, mailId) { item })
+    }
+
+    @Test
     fun inventoryFailureIsNotReplayed() {
         `when`(inventory.addItem(item)).thenThrow(IllegalStateException("inventory offline"))
         assertFailsWith<IllegalStateException> { claimMail(inventory, owner, mailId) { item } }

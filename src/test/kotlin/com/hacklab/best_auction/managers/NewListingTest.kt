@@ -53,6 +53,17 @@ class NewListingTest {
     }
 
     @Test
+    fun aListingNeedsItsOwnCommitBeforeTheStackCanBeRemoved() {
+        val fees = mutableListOf<Long>()
+        transaction {
+            assertFailsWith<IllegalStateException> { listing.save { fees.add(it) } }
+            assertTrue(fees.isEmpty())
+            assertTrue(AuctionItems.selectAll().empty())
+        }
+        assertNotNull(listing.save { true })
+    }
+
+    @Test
     fun successChargesOnceAndStoresOriginalItem() {
         val fees = mutableListOf<Long>()
         val auctionId = listing.save { fees.add(it) }

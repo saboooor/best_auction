@@ -108,25 +108,24 @@ internal fun claimMail(
     var before: Array<ItemStack?>? = null
     var committed = false
     try {
-        val result = transaction {
-            repetitionAttempts = 1 // Never replay an inventory mutation.
+        val result = inventoryTransaction {
             val claimed = MailBox.update({
                 (MailBox.id eq mailId) and (MailBox.playerUuid eq owner.toString()) and not(MailBox.isCollected)
             }) { it[isCollected] = true }
-            if (claimed != 1) return@transaction Claim.UNAVAILABLE
+            if (claimed != 1) return@inventoryTransaction Claim.UNAVAILABLE
 
             val data = MailBox.select { MailBox.id eq mailId }.single()[MailBox.itemData]
             val item = restore(data)
             if (item == null) {
                 rollback()
-                return@transaction Claim.UNREADABLE
+                return@inventoryTransaction Claim.UNREADABLE
             }
 
             // addItem may mutate its argument and existing stacks, even with leftovers.
             before = inventory.storageContents.map { it?.clone() }.toTypedArray()
             if (inventory.addItem(item).isNotEmpty()) {
                 rollback()
-                return@transaction Claim.FULL
+                return@inventoryTransaction Claim.FULL
             }
             Claim.COLLECTED
         }

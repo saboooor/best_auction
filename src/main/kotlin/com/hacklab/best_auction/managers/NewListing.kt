@@ -2,7 +2,6 @@ package com.hacklab.best_auction.managers
 
 import com.hacklab.best_auction.database.AuctionItems
 import org.jetbrains.exposed.sql.insertAndGetId
-import org.jetbrains.exposed.sql.transactions.transaction
 import java.time.LocalDateTime
 import java.util.UUID
 
@@ -21,8 +20,7 @@ internal data class NewListing(
     /** A rejected fee must leave neither a listing nor a charge. */
     fun save(stillHeld: () -> Boolean = { true }, charge: (Long) -> Boolean): Int? {
         require(data.isNotBlank()) { "Item serialization failed" }
-        return transaction {
-            repetitionAttempts = 1 // Do not replay external economy calls.
+        return inventoryTransaction {
             val listing = AuctionItems.insertAndGetId {
                 it[sellerUuid] = seller.toString()
                 it[sellerName] = name
@@ -38,7 +36,7 @@ internal data class NewListing(
             }
             if (fee > 0 && !charge(fee)) {
                 rollback()
-                return@transaction null
+                return@inventoryTransaction null
             }
             // A provider callback can switch hotbar slots or replace the original stack.
             check(stillHeld()) { "Listing item changed while charging the fee" }

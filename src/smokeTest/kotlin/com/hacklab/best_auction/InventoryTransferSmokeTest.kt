@@ -1,0 +1,144 @@
+package com.hacklab.best_auction
+
+import org.bukkit.Material
+import org.bukkit.entity.Player
+import org.bukkit.inventory.ItemStack
+import org.bukkit.plugin.Plugin
+import org.mockbukkit.mockbukkit.MockBukkit
+import java.io.File
+import java.sql.Connection
+import java.sql.DriverManager
+import java.util.logging.Handler
+import java.util.logging.LogRecord
+import kotlin.test.*
+
+class InventoryTransferSmokeTest {
+    private lateinit var plugin: Plugin
+    private lateinit var seller: Player
+    private lateinit var bidder: Player
+    private lateinit var db: Connection
+
+    @BeforeTest
+    fun start() {
+        val server = MockBukkit.mock()
+        plugin = MockBukkit.loadJar(File(System.getProperty("auction.pluginJar")))
+        server.pluginManager.enablePlugin(plugin)
+        seller = server.addPlayer("Seller")
+        bidder = server.addPlayer("Bidder")
+        db = DriverManager.getConnection("jdbc:sqlite:${File(plugin.dataFolder, "auction.db")}")
+        seller.inventory.setItemInMainHand(ItemStack(Material.EMERALD))
+        assertTrue(seller.performCommand("ah sell 100"))
+    }
+
+    @AfterTest
+    fun stop() {
+        if (::db.isInitialized) db.close()
+        MockBukkit.unmock()
+    }
+
+    private fun value(sql: String): Int = db.createStatement().use { statement ->
+        statement.executeQuery(sql).use {
+            assertTrue(it.next(), sql)
+            val result = it.getInt(1)
+            assertFalse(it.next(), sql)
+            result
+        }
+    }
+
+    // Opening the bidder's account logs synchronously inside the bid transaction.
+    // Dispatch a second command before the bid commits or rolls back.
+    private fun duringBid(command: String, amount: Int = 2000) {
+        val listing = value("SELECT id FROM auction_items WHERE is_active = 1")
+        val listener = object : Handler() {
+            var called = false
+            override fun publish(record: LogRecord) {
+                if (called || !record.message.contains(bidder.name)) return
+                called = true
+                assertTrue(seller.performCommand(command))
+            }
+            override fun flush() {}
+            override fun close() {}
+        }
+        plugin.logger.addHandler(listener)
+        try {
+            assertTrue(bidder.performCommand("ah bid $listing $amount"))
+        } finally {
+            plugin.logger.removeHandler(listener)
+        }
+        assertTrue(listener.called, "Missing account creation callback")
+        if (amount > 1000) {
+            assertEquals(0, value("SELECT COUNT(*) FROM bids"))
+            assertEquals(100, value("SELECT current_price FROM auction_items WHERE is_active = 1"))
+        }
+    }
+
+    private fun returnedStack(): Int {
+        seller.inventory.setItemInMainHand(ItemStack(Material.DIAMOND, 64))
+        assertTrue(seller.performCommand("ah sell 150"))
+        val id = value("SELECT id FROM auction_items WHERE start_price = 150")
+        assertTrue(seller.performCommand("ah cancel $id"))
+        return value("SELECT id FROM mailbox WHERE is_collected = 0")
+    }
+
+    private fun fillInventory() {
+        // MockBukkit tries every slot, including those outside normal storage.
+        val inventory = seller.inventory
+        inventory.contents = Array(inventory.size) { ItemStack(Material.STONE, 64) }
+        assertTrue(inventory.contents.all { it != null && !it.type.isAir })
+    }
+
+    private fun diamonds() = seller.inventory.storageContents.filterNotNull()
+        .filter { it.type == Material.DIAMOND }.sumOf { it.amount }
+
+    @Test
+    fun aPartialClaimRestoresTheExistingStackAndAllowsOneRetry() {
+        val mail = returnedStack()
+        fillInventory()
+        seller.inventory.setItem(0, ItemStack(Material.DIAMOND, 63))
+
+        assertTrue(seller.performCommand("ah mail collect $mail"))
+        assertEquals(63, diamonds())
+        assertEquals(1, value("SELECT COUNT(*) FROM mailbox WHERE is_collected = 0"), "Missing unclaimed mail")
+
+        seller.inventory.setItem(1, null)
+        repeat(2) { assertTrue(seller.performCommand("ah mail collect $mail")) }
+        assertEquals(127, diamonds())
+        assertEquals(0, value("SELECT COUNT(*) FROM mailbox WHERE is_collected = 0"))
+    }
+
+    @Test
+    fun aFullInventoryCannotRollBackAnotherPlayersFundedBid() {
+        val mail = returnedStack()
+        fillInventory()
+        duringBid("ah mail collect $mail", amount = 200)
+        assertEquals(800, value("SELECT balance FROM player_balances WHERE player_name = 'Bidder'"))
+        assertEquals(1, value("SELECT COUNT(*) FROM bids WHERE bid_amount = 200"), "Missing funded bid")
+        assertEquals(200, value("SELECT current_price FROM auction_items WHERE is_active = 1"))
+        assertEquals(1, value("SELECT COUNT(*) FROM mailbox WHERE is_collected = 0"), "Missing unclaimed mail")
+    }
+
+    @Test
+    fun cannotCollectTheSameStackAgainAfterRollback() {
+        val mail = returnedStack()
+        duringBid("ah mail collect $mail")
+        assertEquals(1, value("SELECT COUNT(*) FROM mailbox WHERE is_collected = 0"), "Missing unclaimed mail")
+        repeat(2) { assertTrue(seller.performCommand("ah mail collect $mail")) }
+        assertEquals(64, diamonds())
+        assertEquals(0, value("SELECT COUNT(*) FROM mailbox WHERE is_collected = 0"))
+    }
+
+    @Test
+    fun cannotLoseAStackWhenTheEnclosingBidFails() {
+        val stack = ItemStack(Material.DIAMOND, 64)
+        seller.inventory.setItemInMainHand(stack)
+        duringBid("ah sell 150")
+        assertEquals(1, value("SELECT COUNT(*) FROM auction_items"))
+        assertEquals(stack, seller.inventory.itemInMainHand)
+        assertEquals(998, value("SELECT balance FROM player_balances WHERE player_name = 'Seller'"))
+
+        assertTrue(seller.performCommand("ah sell 150"))
+        assertTrue(seller.inventory.itemInMainHand.type.isAir)
+        assertEquals(64, value("SELECT quantity FROM auction_items WHERE start_price = 150"))
+        assertEquals(994, value("SELECT balance FROM player_balances WHERE player_name = 'Seller'"))
+    }
+}

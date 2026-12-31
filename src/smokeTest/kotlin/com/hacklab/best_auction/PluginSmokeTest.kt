@@ -50,6 +50,7 @@ class PluginSmokeTest {
 
                 assertTrue(bidder.performCommand("ah bid $listing 120"))
                 assertEquals(880L, balance(bidder))
+                assertEquals(1L, connection.value("SELECT COUNT(*) FROM auction_items WHERE bid_provider = 'internal'"))
                 assertTrue(buyer.performCommand("ah bid $listing 150"))
                 assertEquals(850L, balance(buyer))
                 assertTrue(buyer.performCommand("ah bid $listing 250"))

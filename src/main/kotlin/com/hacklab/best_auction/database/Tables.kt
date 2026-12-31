@@ -12,6 +12,10 @@ object AuctionItems : IntIdTable("auction_items") {
     val startPrice = long("start_price")
     val buyoutPrice = long("buyout_price").nullable()
     val currentPrice = long("current_price")
+    // Set by the first funded bid and cleared with the last refund. Older listings have no tag.
+    val bidProvider = text("bid_provider").nullable()
+    // Committed before a Vault refund so a restart cannot pay the same bid again.
+    val refundBidder = varchar("refund_bidder", 36).nullable()
     val category = varchar("category", 50)
     val listingFee = long("listing_fee")
     val createdAt = datetime("created_at").clientDefault { LocalDateTime.now() }

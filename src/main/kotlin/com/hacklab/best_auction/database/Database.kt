@@ -18,10 +18,14 @@ class DatabaseManager(private val dataFolder: File) {
         
         transaction {
             SchemaUtils.create(AuctionItems, Bids, MailBox, AuctionSettings, PlayerLanguageSettings, CloudSyncStatus, PlayerBalances)
-            SchemaUtils.createMissingTablesAndColumns(AuctionCredits)
+            ensureSettlementColumns()
         }
         transaction { ensureMarketplaceIndexes() }
     }
+}
+
+internal fun Transaction.ensureSettlementColumns() {
+    SchemaUtils.createMissingTablesAndColumns(AuctionItems, AuctionCredits)
 }
 
 // SchemaUtils.create only provisions new tables. Existing servers need the same indexes.
