@@ -10,10 +10,12 @@ The item and held bids stay in the database until settlement succeeds.
 
 Before charging the listing fee or removing a stack, the plugin reads the saved
 item back and checks that it matches the original, including quantity and metadata.
-If a listed item can no longer be loaded, the auction refuses new bids, raises and buyouts.
+If a listed item can no longer be loaded or its stack size disagrees with the
+listed quantity, the auction refuses new bids, raises and buyouts.
 Existing bidders can still find the auction number and their bid under My Bids.
 Right-click the barrier there to cancel before the deadline. After the deadline,
-settlement waits until the item can be restored.
+settlement waits until the full stack can be restored. The plugin never fills
+in missing items or overwrites the saved quantity.
 
 A sale writes the mail and outstanding payments to SQLite in one transaction.
 Both buyouts and scheduled sales use the same payment process. A rejected

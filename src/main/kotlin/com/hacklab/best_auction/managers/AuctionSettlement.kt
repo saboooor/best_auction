@@ -74,12 +74,12 @@ internal fun expiredAuctionIds(now: LocalDateTime): List<Int> = transaction {
     }.map { it[AuctionItems.id].value }
 }
 
-internal fun settleExpired(id: Int, now: LocalDateTime, provider: String, canRestore: (String) -> Boolean): Settlement? = transaction {
+internal fun settleExpired(id: Int, now: LocalDateTime, provider: String, canRestore: (ResultRow) -> Boolean): Settlement? = transaction {
     val row = AuctionItems.select {
         (AuctionItems.id eq id) and AuctionItems.isActive and not(AuctionItems.isSold) and
             (AuctionItems.expiresAt lessEq now)
     }.singleOrNull() ?: return@transaction null
-    check(canRestore(row[AuctionItems.itemData])) { "Cannot restore item for auction $id" }
+    check(canRestore(row)) { "Cannot restore item for auction $id" }
     settleAuction(row, provider)
 }
 

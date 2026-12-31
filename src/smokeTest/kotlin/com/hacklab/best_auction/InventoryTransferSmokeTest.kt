@@ -234,6 +234,44 @@ class InventoryTransferSmokeTest {
     }
 
     @Test
+    fun aStoredStackSmallerThanAdvertisedCannotBeBoughtOrReturned() {
+        val listing = value("SELECT id FROM auction_items")
+        db.createStatement().use {
+            assertEquals(1, it.executeUpdate("UPDATE auction_items SET quantity = 64, buyout_price = 250"))
+        }
+        assertTrue(bidder.performCommand("ah balance"))
+        assertTrue(bidder.performCommand("ah bid $listing 250"))
+        assertEquals(1000, value("SELECT balance FROM player_balances WHERE player_name = 'Bidder'"))
+        assertTrue(seller.performCommand("ah cancel $listing"))
+        assertEquals(0, value("SELECT COUNT(*) FROM mailbox"))
+        assertEquals(1, value("SELECT COUNT(*) FROM auction_items WHERE is_active = 1 AND quantity = 64"))
+        assertTrue(bidder.performCommand("ah search emerald"))
+        assertNull(bidder.openInventory.topInventory.getItem(0))
+    }
+
+    @Test
+    fun expiryWaitsForTheAdvertisedQuantityAndThenSettlesOnce() {
+        val listing = value("SELECT id FROM auction_items")
+        assertTrue(bidder.performCommand("ah bid $listing 150"))
+        db.createStatement().use {
+            assertEquals(1, it.executeUpdate("UPDATE auction_items SET quantity = 64, expires_at = '2000-01-01 00:00:00.000'"))
+        }
+        server.scheduler.performTicks(6001)
+        assertEquals(0, value("SELECT COUNT(*) FROM mailbox"))
+        assertEquals(150, value("SELECT bid_amount FROM bids"))
+        assertEquals(998, value("SELECT balance FROM player_balances WHERE player_name = 'Seller'"))
+
+        db.createStatement().use { assertEquals(1, it.executeUpdate("UPDATE auction_items SET quantity = 1")) }
+        server.scheduler.performTicks(12000)
+        assertEquals(0, value("SELECT COUNT(*) FROM bids"))
+        assertEquals(1148, value("SELECT balance FROM player_balances WHERE player_name = 'Seller'"))
+        assertEquals(850, value("SELECT balance FROM player_balances WHERE player_name = 'Bidder'"))
+        val mail = value("SELECT id FROM mailbox")
+        assertTrue(bidder.performCommand("ah mail collect $mail"))
+        assertEquals(ItemStack(Material.EMERALD), bidder.inventory.itemInMainHand)
+    }
+
+    @Test
     fun anExpiredListingFreesItsSlotBeforeTheNextSweep() {
         plugin.config.set("auction.max_player_listings", 1)
         seller.inventory.setItemInMainHand(ItemStack(Material.DIAMOND))

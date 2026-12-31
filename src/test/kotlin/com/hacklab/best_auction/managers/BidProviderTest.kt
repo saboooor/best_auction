@@ -55,7 +55,7 @@ class BidProviderTest {
     }
 
     private fun manager(economy: EconomyProvider) =
-        AuctionManager(plugin, economy, mock(CloudEventManager::class.java)) { it == "original bytes" }
+        AuctionManager(plugin, economy, mock(CloudEventManager::class.java)) { it[AuctionItems.itemData] == "original bytes" }
 
     @BeforeTest
     fun start() {

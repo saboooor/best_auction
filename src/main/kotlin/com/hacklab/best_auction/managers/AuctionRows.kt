@@ -27,9 +27,16 @@ internal fun Transaction.playerBidRows(player: UUID): List<ResultRow> {
         .distinctBy { it[AuctionItems.id] }
 }
 
+/** Do not advertise or deliver a partial stack from an older listing. */
+internal fun ResultRow.restoreListingItem(
+    restore: (String) -> ItemStack? = ItemUtils::deserializeItemStack
+): ItemStack? = restore(this[AuctionItems.itemData])?.takeIf {
+    !it.isEmpty && it.amount == this[AuctionItems.quantity]
+}
+
 internal fun ResultRow.toAuctionItem(
     playerBid: Long? = null,
-    item: ItemStack? = ItemUtils.deserializeItemStack(this[AuctionItems.itemData])
+    item: ItemStack? = restoreListingItem()
 ): AuctionItem? {
     if (item == null) return null
     return AuctionItem(

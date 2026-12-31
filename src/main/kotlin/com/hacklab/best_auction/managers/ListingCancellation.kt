@@ -11,13 +11,13 @@ internal enum class Cancellation { UNAVAILABLE, HAS_BIDS, RETURNED }
 
 /** The listing lookup, eligibility check and mailbox transfer share one transaction. */
 internal fun Transaction.returnListing(
-    row: ResultRow?, seller: UUID, canRestore: (String) -> Boolean
+    row: ResultRow?, seller: UUID, canRestore: (ResultRow) -> Boolean
 ): Cancellation {
     if (row == null || row[AuctionItems.sellerUuid] != seller.toString()) return Cancellation.UNAVAILABLE
     val id = row[AuctionItems.id]
     if (!Bids.select { Bids.auctionItem eq id }.empty()) return Cancellation.HAS_BIDS
     val data = row[AuctionItems.itemData]
-    check(canRestore(data)) { "Could not restore item for auction $id" }
+    check(canRestore(row)) { "Could not restore item for auction $id" }
     val changed = AuctionItems.update({
         (AuctionItems.id eq id) and AuctionItems.isActive and not(AuctionItems.isSold)
     }) { it[isActive] = false }

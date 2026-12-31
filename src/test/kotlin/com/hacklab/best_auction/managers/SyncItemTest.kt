@@ -37,9 +37,13 @@ class SyncItemTest {
         Files.delete(file)
     }
 
+    private fun stack(amount: Int = 1) = mock(ItemStack::class.java).also {
+        `when`(it.amount).thenReturn(amount)
+    }
+
     @Test
     fun ordinaryItemsDoNotReadAbsentCustomModelData() {
-        val item = mock(ItemStack::class.java)
+        val item = stack()
         val meta = mock(ItemMeta::class.java)
         `when`(item.type).thenReturn(Material.APPLE)
         `when`(item.itemMeta).thenReturn(meta)
@@ -53,7 +57,7 @@ class SyncItemTest {
 
     @Test
     fun customModelsAndNamesSurvive() {
-        val item = mock(ItemStack::class.java)
+        val item = stack()
         val meta = mock(ItemMeta::class.java)
         `when`(item.type).thenReturn(Material.APPLE)
         `when`(item.itemMeta).thenReturn(meta)
@@ -67,7 +71,7 @@ class SyncItemTest {
 
     @Test
     fun onlyReadDamageWhenPresentIncludingAnExplicitZero() {
-        val item = mock(ItemStack::class.java)
+        val item = stack()
         val meta = mock(Damageable::class.java)
         `when`(item.type).thenReturn(Material.DIAMOND_SWORD)
         `when`(item.itemMeta).thenReturn(meta)
@@ -82,5 +86,6 @@ class SyncItemTest {
     @Test
     fun brokenItemsCannotBeSilentlyOmitted() {
         assertFailsWith<IllegalStateException> { syncItem(row, emptyList()) { null } }
+        assertFailsWith<IllegalStateException> { syncItem(row, emptyList()) { stack(64) } }
     }
 }

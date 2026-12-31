@@ -25,10 +25,10 @@ class AuctionManager internal constructor(
     private val plugin: Main,
     private val economy: EconomyProvider,
     private val cloudEventManager: CloudEventManager,
-    private val canRestore: (String) -> Boolean
+    private val canRestore: (ResultRow) -> Boolean
 ) {
     constructor(plugin: Main, economy: EconomyProvider, cloudEventManager: CloudEventManager) :
-        this(plugin, economy, cloudEventManager, { ItemUtils.deserializeItemStack(it) != null })
+        this(plugin, economy, cloudEventManager, { it.restoreListingItem() != null })
 
     internal fun populatedCategories(): Set<String> = transaction { activeCategories() }
 
@@ -155,7 +155,7 @@ class AuctionManager internal constructor(
             }
             
             // A command or an old dialog can still refer to an item missing from search.
-            if (!canRestore(auctionItem[AuctionItems.itemData])) {
+            if (!canRestore(auctionItem)) {
                 plugin.langManager.sendErrorMessage(player, "auction.item_unavailable", itemId.toString())
                 return@transaction false
             }
@@ -297,7 +297,7 @@ class AuctionManager internal constructor(
 
             query.orderBy(AuctionItems.createdAt to SortOrder.DESC)
                 .mapNotNull { row ->
-                    val item = ItemUtils.deserializeItemStack(row[AuctionItems.itemData]) ?: return@mapNotNull null
+                    val item = row.restoreListingItem() ?: return@mapNotNull null
                     if (searchTerm == null || AuctionSearch.matches(item, searchTerm)) row.toAuctionItem(item = item)
                     else null
                 }
@@ -385,7 +385,7 @@ class AuctionManager internal constructor(
     // My Bids can still offer cancellation when the listing itself cannot be displayed.
     internal fun getPlayerBids(playerUuid: UUID, missingItem: ItemStack?): List<AuctionItem> = transaction {
         playerBidRows(playerUuid).mapNotNull { row ->
-            val item = ItemUtils.deserializeItemStack(row[AuctionItems.itemData]) ?: missingItem
+            val item = row.restoreListingItem() ?: missingItem
             row.toAuctionItem(row[Bids.bidAmount], item)
         }
     }

@@ -11,7 +11,7 @@ import java.time.format.DateTimeFormatter
 internal fun syncItem(row: ResultRow, bids: List<BidSyncData>, restore: (String) -> ItemStack?): AuctionSyncData {
     val id = row[AuctionItems.id].value
     val data = row[AuctionItems.itemData]
-    val item = checkNotNull(restore(data)) { "Cannot restore item for auction $id" }
+    val item = checkNotNull(row.restoreListingItem(restore)) { "Cannot restore item for auction $id" }
     val meta = item.itemMeta
     return AuctionSyncData(
         auctionId = id,
